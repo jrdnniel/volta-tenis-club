@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
-import { collection, getDocs, doc, updateDoc, query, orderBy, where } from 'firebase/firestore';
-import { db } from '../../config/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { BOOKING_STATUS } from '../../utils/constants';
 import {
+  getAllBookings,
+  assignCoachToBooking,
   cancelBooking,
   getAllCourts,
   confirmBookingCompletedByAdmin,
@@ -79,19 +79,24 @@ const AllBookingsPage = () => {
   const [memberPackageSearch, setMemberPackageSearch] = useState('');
   const [sendingReminderId, setSendingReminderId] = useState(null);
 
+  // Modal Verifikasi Sesi & Kebijakan Hujan oleh Admin
+  const [verifySessionModalOpen, setVerifySessionModalOpen] = useState(false);
+  const [selectedBookingForVerify, setSelectedBookingForVerify] = useState(null);
+  const [verifyRainCondition, setVerifyRainCondition] = useState('full');
+  const [verifyAdminNotes, setVerifyAdminNotes] = useState('');
+  const [verifySubmitting, setVerifySubmitting] = useState(false);
+
   const fetchBookingsAndCourts = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, 'bookings'));
-      const [bookingsSnap, courtsData, pendingPackagesData, allPackagesData, coachesData] = await Promise.all([
-        getDocs(q),
+      const [allBookings, courtsData, pendingPackagesData, allPackagesData, coachesData] = await Promise.all([
+        getAllBookings(),
         getAllCourts(),
         getAllPendingPackageOrders(),
         getAllPackageOrders(),
         getAllCoaches(),
       ]);
 
-      let allBookings = bookingsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
       allBookings.sort((a, b) => {
         const dateDiff = (b.date || '').localeCompare(a.date || '');
         if (dateDiff !== 0) return dateDiff;
@@ -136,14 +141,11 @@ const AllBookingsPage = () => {
     setAssignCoachLoading(true);
     setAssignCoachError('');
     try {
-      const bookingRef = doc(db, 'bookings', selectedBookingForCoach.id);
-      await updateDoc(bookingRef, {
+      await assignCoachToBooking(selectedBookingForCoach.id, {
         coachId: coachObj.id || coachObj.uid,
         coachName: coachObj.displayName || 'Pelatih Volta',
         coachEmail: coachObj.email || '',
         coachPhone: coachObj.phone || '',
-        assignedCoachByAdmin: userProfile?.uid || currentUser?.uid || null,
-        assignedCoachAt: new Date().toISOString(),
       });
 
       // Notifikasi real-time ke member bahwa coach telah ditentukan oleh Admin
@@ -153,8 +155,8 @@ const AllBookingsPage = () => {
           message: `Admin Volta telah menugaskan Coach ${coachObj.displayName} untuk sesi latihan Anda pada tanggal ${selectedBookingForCoach.date} (${selectedBookingForCoach.startTime} - ${selectedBookingForCoach.endTime}) di ${selectedBookingForCoach.courtName}.`,
           type: 'coach_assigned',
           userId: selectedBookingForCoach.userId,
-          role: 'member',
-          link: '/dashboard/my-bookings',
+          targetRole: 'member',
+          metadata: { link: '/dashboard/my-bookings' },
         });
       } catch (notifyErr) {
         console.warn('Non-blocking notification error:', notifyErr);
@@ -176,12 +178,12 @@ const AllBookingsPage = () => {
   const handleAdjustRemainingSessions = async (pkg) => {
     const currentRemaining = pkg.remainingSessions ?? pkg.sessionCount ?? 1;
     const input = window.prompt(
-      `Sesuaikan sisa kuota sesi untuk member "${pkg.userName}" (${pkg.packageName}):\n(Masukkan angka sesi baru)`,
+      `Sesuaikan sisa kuota sesi untuk member "${pkg.userName}" (${pkg.packageName}):\n(Boleh angka desimal, mis. 0.5 untuk setengah sesi)`,
       String(currentRemaining)
     );
     if (input === null) return;
 
-    const newSessions = parseInt(input, 10);
+    const newSessions = Math.round((parseFloat(String(input).replace(',', '.')) || 0) * 10) / 10;
     if (isNaN(newSessions) || newSessions < 0) {
       alert('Masukkan jumlah sesi yang valid (angka 0 atau lebih).');
       return;
@@ -263,25 +265,47 @@ const AllBookingsPage = () => {
     }
   };
 
-  const handleConfirmCompleted = async (booking) => {
-    if (
-      !window.confirm(
-        `Konfirmasi bahwa sesi latihan bersama Coach ${booking.coachName || ''} telah selesai dilaksanakan?`
-      )
-    )
-      return;
+  const handleConfirmCompleted = (booking) => {
+    setSelectedBookingForVerify(booking);
+    setVerifyRainCondition(booking.rainCondition || 'full');
+    setVerifyAdminNotes('');
+    setVerifySessionModalOpen(true);
+  };
+
+  const handleSubmitVerifySession = async (e) => {
+    e.preventDefault();
+    if (!selectedBookingForVerify) return;
+    setVerifySubmitting(true);
     setError('');
     try {
-      const adminId = userProfile?.uid || currentUser?.uid || null;
-      await confirmBookingCompletedByAdmin(booking.id, adminId);
+      const res = await confirmBookingCompletedByAdmin(selectedBookingForVerify.id, {
+        rainCondition: verifyRainCondition,
+        adminNotes: verifyAdminNotes,
+      });
+      let extraMsg = '';
+      if (res?.rainCondition === 'half_rain') {
+        const feeText =
+          res?.halfSessionAmount > 0
+            ? ` (Rp ${Number(res.halfSessionAmount).toLocaleString('id-ID')})`
+            : '';
+        extraMsg = ` Pembayaran 1/2 harga paket${feeText} via Admin dikonfirmasi; kuota ${res?.quotaRestored || 1} sesi dikembalikan utuh.`;
+      } else if (res?.quotaRestored > 0) {
+        extraMsg = ` Free reschedule (< 15 menit): kuota ${res.quotaRestored} sesi dikembalikan otomatis ke paket aktif.`;
+      } else {
+        extraMsg = ' Kuota 1 sesi hari ini terpakai penuh / hangus.';
+      }
       setSuccess(
-        `Sesi latihan Coach ${booking.coachName || ''} berhasil dikonfirmasi selesai! Status pelatih siap untuk jadwal berikutnya.`
+        `Sesi latihan Coach ${selectedBookingForVerify.coachName || ''} diverifikasi selesai.${extraMsg}`
       );
+      setVerifySessionModalOpen(false);
+      setSelectedBookingForVerify(null);
       await fetchBookingsAndCourts();
-      setTimeout(() => setSuccess(''), 4000);
+      setTimeout(() => setSuccess(''), 5000);
     } catch (err) {
       console.error('Gagal mengonfirmasi sesi selesai:', err);
       setError(err?.message || 'Gagal mengonfirmasi sesi selesai.');
+    } finally {
+      setVerifySubmitting(false);
     }
   };
 
@@ -305,8 +329,8 @@ const AllBookingsPage = () => {
         message: `Admin telah mengonfirmasi pembayaran ${order.packageName}. Kuota ${order.sessionCount} sesi latihan kini aktif! Silakan pilih pelatih dan tentukan jadwal sesi latihan Anda.`,
         type: 'package_confirmed',
         userId: order.userId,
-        role: 'member',
-        link: '/dashboard/booking',
+        targetRole: 'member',
+        metadata: { link: '/dashboard/booking' },
       });
 
       setSuccess(
@@ -340,8 +364,8 @@ const AllBookingsPage = () => {
         message: `Pembayaran ${order.packageName} belum dapat dikonfirmasi oleh Admin. Alasan: ${reason}. Silakan hubungi manajemen klub.`,
         type: 'package_rejected',
         userId: order.userId,
-        role: 'member',
-        link: '/dashboard/booking',
+        targetRole: 'member',
+        metadata: { link: '/dashboard/booking' },
       });
 
       setSuccess(`Pesanan paket ${order.userName} telah ditolak.`);
@@ -1455,6 +1479,136 @@ const AllBookingsPage = () => {
               </Button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {/* MODAL VERIFIKASI SESI SELESAI & KEBIJAKAN HUJAN OLEH ADMIN */}
+      {verifySessionModalOpen && selectedBookingForVerify && (
+        <Modal
+          isOpen={verifySessionModalOpen}
+          onClose={() => setVerifySessionModalOpen(false)}
+          title="Verifikasi Selesai & Kebijakan Hujan"
+          size="md"
+        >
+          <form onSubmit={handleSubmitVerifySession} className="space-y-4">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+              <p className="font-bold text-slate-900">
+                {selectedBookingForVerify.userName} &bull; Coach {selectedBookingForVerify.coachName || 'Pelatih'}
+              </p>
+              <p className="text-slate-600">
+                {selectedBookingForVerify.date} ({selectedBookingForVerify.startTime} - {selectedBookingForVerify.endTime}) &bull; {selectedBookingForVerify.courtName}
+              </p>
+              {selectedBookingForVerify.coachNotes && (
+                <p className="text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 mt-1">
+                  <strong>Catatan Coach:</strong> {selectedBookingForVerify.coachNotes}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Penetapan Kondisi Hujan / Pemakaian Sesi
+              </label>
+              <div className="space-y-2">
+                {[
+                  {
+                    value: 'full',
+                    title: 'Selesai Penuh / Hujan > 30–60 Menit — Paket (Per Hari) Hangus',
+                    desc: 'Latihan tuntas, indoor, atau hujan > 30–60 menit. Kuota paket hari ini otomatis terpakai penuh.',
+                  },
+                  {
+                    value: 'half_rain',
+                    title: 'Hujan 15–30 Menit — Bayar 1/2 Harga Paket via Admin',
+                    desc: 'Member membayar setengah (1/2) harga paket per hari secara manual via Admin agar kuota 1 sesi dikembalikan utuh.',
+                  },
+                  {
+                    value: 'free_rain',
+                    title: 'Hujan < 15 Menit (Free Reschedule) — Kembalikan Kuota Otomatis',
+                    desc: 'Sistem otomatis mengembalikan kuota 1 sesi hari itu agar Member dapat menjadwalkan ulang di web.',
+                  },
+                ].map((opt) => (
+                  <label
+                    key={opt.value}
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer ${
+                      verifyRainCondition === opt.value
+                        ? 'bg-emerald-50 border-emerald-700 text-emerald-950'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="verifyRainCondition"
+                      value={opt.value}
+                      checked={verifyRainCondition === opt.value}
+                      onChange={(e) => setVerifyRainCondition(e.target.value)}
+                      className="mt-0.5 text-emerald-800"
+                    />
+                    <div className="text-xs">
+                      <p className="font-bold">{opt.title}</p>
+                      <p className="text-slate-500 mt-0.5">{opt.desc}</p>
+                    </div>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {verifyRainCondition === 'half_rain' && (() => {
+              const linkedPkg = allMemberPackages.find(
+                (p) => p.id && p.id === selectedBookingForVerify?.packageDocId
+              );
+              const totalSessions = Math.max(1, Number(linkedPkg?.sessionCount || 1));
+              const pkgPrice = Number(
+                linkedPkg?.packagePrice || selectedBookingForVerify?.paidAmount || 0
+              );
+              const perSessionPrice = Math.round(pkgPrice / totalSessions);
+              const halfFee = Math.round(perSessionPrice * 0.5);
+
+              return (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1">
+                  <p className="font-bold">Verifikasi Manual Iuran 1/2 Harga Paket per Hari</p>
+                  <p className="leading-relaxed">
+                    Pastikan Member telah membayar setengah iuran sesuai harga paket per hari secara manual melalui Admin
+                    {halfFee > 0 ? (
+                      <>
+                        {' '}sebesar <strong>Rp {halfFee.toLocaleString('id-ID')}</strong>
+                        {' '}(50% dari Rp {perSessionPrice.toLocaleString('id-ID')}/hari).
+                      </>
+                    ) : (
+                      '.'
+                    )}{' '}
+                    Setelah Anda klik verifikasi selesai, kuota 1 sesi hari ini dikembalikan utuh ke paket Member.
+                  </p>
+                </div>
+              );
+            })()}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Catatan Verifikasi Admin (Opsional)
+              </label>
+              <input
+                type="text"
+                value={verifyAdminNotes}
+                onChange={(e) => setVerifyAdminNotes(e.target.value)}
+                placeholder="Misal: Hujan deras di menit ke-20, disetujui setengah sesi"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-900"
+              />
+            </div>
+
+            <div className="flex gap-2 justify-end pt-2 border-t border-slate-100">
+              <Button variant="secondary" onClick={() => setVerifySessionModalOpen(false)}>
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                loading={verifySubmitting}
+                className="bg-emerald-800 hover:bg-emerald-900 font-bold"
+              >
+                Simpan &amp; Verifikasi Selesai
+              </Button>
+            </div>
+          </form>
         </Modal>
       )}
     </div>

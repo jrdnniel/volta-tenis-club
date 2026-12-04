@@ -104,7 +104,7 @@ const newsArticles = [
         },
         {
           heading: 'Rain Policy Lapangan Terbuka',
-          text: 'Di Basecamp outdoor (Kosek & Emerald), jika terjadi hujan sebelum 15 menit murid dapat reschedule gratis tanpa pemotongan sesi; jika hujan 15-30 menit terhitung setengah sesi dan disarankan membayar 1/2 sesi agar paket 10 sesi tetap utuh; dan jika latihan sudah lebih dari 30 menit dihitung full 1 sesi (paket berkurang 1). Lapangan Karya merupakan indoor bebas hujan.',
+          text: 'Di Basecamp outdoor (Kosek & Emerald), Coach melaporkan kondisi hujan dan Admin memverifikasinya secara manual: jika hujan < 15 menit murid dapat reschedule gratis di web dan sistem otomatis mengembalikan kuota sesi hari itu; jika hujan 15-30 menit member membayar setengah (1/2) harga paket per hari secara manual melalui Admin agar kuota paket tetap utuh; dan jika hujan > 30-60 menit kuota paket per hari otomatis hangus / terpakai penuh. Lapangan Karya merupakan indoor bebas hujan.',
         },
       ],
       coachTip:
@@ -157,9 +157,9 @@ export default function NewsSection() {
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
         <div className="reveal max-w-2xl mb-12">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-100/80 border border-emerald-300 text-emerald-900 text-xs font-bold tracking-wide uppercase mb-3">
-            <span>Kabar & Artikel Terkini</span>
-          </div>
+          <span className="text-emerald-800 text-xs font-semibold tracking-wider uppercase block mb-1">
+            Kabar &amp; Artikel Terkini
+          </span>
           <h2 className="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight">
             Berita & Kegiatan Klub Volta
           </h2>

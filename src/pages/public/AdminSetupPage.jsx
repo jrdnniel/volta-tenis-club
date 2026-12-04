@@ -1,9 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
-import { doc, setDoc, serverTimestamp, collection, getDocs, query, where } from 'firebase/firestore';
-import { auth, db } from '../../config/firebase';
-import { ROLES } from '../../utils/constants';
+import { useAuth } from '../../contexts/AuthContext';
+import { apiRequest } from '../../config/api';
 import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import {
@@ -13,10 +11,15 @@ import {
   HiPhone,
   HiMapPin,
   HiShieldCheck,
+  HiKey,
 } from 'react-icons/hi2';
 
 const AdminSetupPage = () => {
   const navigate = useNavigate();
+  const { setupFirstAdmin } = useAuth();
+  const [checkingStatus, setCheckingStatus] = useState(true);
+  const [alreadyInitialized, setAlreadyInitialized] = useState(false);
+  const [requiresSetupKey, setRequiresSetupKey] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
@@ -25,9 +28,27 @@ const AdminSetupPage = () => {
     email: '',
     phone: '',
     address: '',
+    setupKey: '',
     password: '',
     confirmPassword: '',
   });
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/api/auth/admin-setup-status')
+      .then((res) => {
+        if (!active) return;
+        setAlreadyInitialized(Boolean(res?.hasAdmin));
+        setRequiresSetupKey(res?.requiresSetupKey !== false);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCheckingStatus(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleChange = (e) => {
     setFormData((prev) => ({ ...prev, [e.target.id]: e.target.value }));
@@ -41,6 +62,9 @@ const AdminSetupPage = () => {
     if (!formData.displayName || !formData.email || !formData.password) {
       return setError('Nama, Email, dan Password wajib diisi.');
     }
+    if (requiresSetupKey && !formData.setupKey.trim()) {
+      return setError('Kode Otorisasi Server wajib diisi.');
+    }
     if (formData.password !== formData.confirmPassword) {
       return setError('Password dan konfirmasi password tidak cocok.');
     }
@@ -50,42 +74,21 @@ const AdminSetupPage = () => {
 
     setLoading(true);
     try {
-      // Cek apakah sudah ada admin
-      const adminQuery = query(
-        collection(db, 'users'),
-        where('role', '==', ROLES.ADMIN)
-      );
-      const adminSnap = await getDocs(adminQuery);
-      if (adminSnap.size > 0) {
+      const status = await apiRequest('/api/auth/admin-setup-status');
+      if (status?.hasAdmin) {
+        setAlreadyInitialized(true);
         setError('Admin sudah ada! Halaman ini hanya untuk setup pertama kali.');
         setLoading(false);
         return;
       }
 
-      // Buat akun di Firebase Auth
-      const userCredential = await createUserWithEmailAndPassword(
-        auth,
-        formData.email,
-        formData.password
-      );
-      const user = userCredential.user;
-
-      // Update display name
-      await updateProfile(user, { displayName: formData.displayName });
-
-      // Simpan data admin ke Firestore (koleksi 'users')
-      await setDoc(doc(db, 'users', user.uid), {
+      await setupFirstAdmin({
         displayName: formData.displayName,
         email: formData.email,
         phone: formData.phone || '',
         address: formData.address || '',
-        photoURL: '',
-        role: ROLES.ADMIN,
-        isActive: true,
-        membershipType: 'vip',
-        joinDate: serverTimestamp(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        password: formData.password,
+        setupKey: formData.setupKey.trim(),
       });
 
       setSuccess(true);
@@ -96,20 +99,49 @@ const AdminSetupPage = () => {
       }, 2000);
     } catch (err) {
       console.error('Error creating admin:', err);
-      switch (err.code) {
-        case 'auth/email-already-in-use':
-          setError('Email sudah terdaftar di sistem.');
-          break;
-        case 'auth/weak-password':
-          setError('Password terlalu lemah.');
-          break;
-        default:
-          setError('Terjadi kesalahan: ' + err.message);
-      }
+      setError(err.message || 'Terjadi kesalahan saat membuat akun admin.');
     } finally {
       setLoading(false);
     }
   };
+
+  if (checkingStatus) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <div className="w-8 h-8 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (alreadyInitialized) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4 shadow-sm">
+          <div className="w-16 h-16 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-center mx-auto">
+            <HiShieldCheck className="w-8 h-8 text-emerald-700" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">Portal Setup Awal Terkunci</h1>
+          <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+            Administrator utama sistem sudah terdaftar. Penambahan Admin atau Pelatih baru hanya dapat dilakukan secara privat melalui Tautan Undangan Resmi dari Super Admin.
+          </p>
+          <div className="pt-2 flex flex-col gap-2">
+            <Link
+              to="/login"
+              className="w-full py-2.5 px-4 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-sm font-semibold transition-colors"
+            >
+              Masuk ke Portal Login
+            </Link>
+            <Link
+              to="/"
+              className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors"
+            >
+              Kembali ke Beranda
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (success) {
     return (
@@ -233,6 +265,18 @@ const AdminSetupPage = () => {
               onChange={handleChange}
               icon={HiMapPin}
             />
+            {requiresSetupKey && (
+              <Input
+                id="setupKey"
+                label="Kode Otorisasi Server (ADMIN_SETUP_KEY)"
+                type="password"
+                placeholder="Masukkan kode rahasia pemilik server"
+                value={formData.setupKey}
+                onChange={handleChange}
+                icon={HiKey}
+                required
+              />
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 id="password"

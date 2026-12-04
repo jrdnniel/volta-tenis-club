@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
-import { getAllMembers, toggleUserActive } from '../../services/memberService';
+import { getAllMembers, toggleUserActive, updateUserRole } from '../../services/memberService';
 import {
   getAllPackageOrders,
   sendPackageExpiringReminder,
+  updatePackageRemainingSessions,
 } from '../../services/memberPackageService';
 import Card from '../../components/common/Card';
 import Avatar from '../../components/common/Avatar';
@@ -531,6 +532,37 @@ const MembersPage = () => {
                                     }`}
                                     style={{ width: `${progressPercent}%` }}
                                   />
+                                </div>
+
+                                <div className="flex justify-end pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const val = window.prompt(
+                                        `Sesuaikan sisa kuota sesi "${pkg.packageName}" untuk ${member.displayName} (boleh desimal 0.5):`,
+                                        String(remainingSessions)
+                                      );
+                                      if (val === null) return;
+                                      const parsed = Math.round((parseFloat(String(val).replace(',', '.')) || 0) * 10) / 10;
+                                      if (Number.isNaN(parsed) || parsed < 0) {
+                                        alert('Sisa kuota tidak boleh negatif.');
+                                        return;
+                                      }
+                                      const reason = window.prompt(
+                                        'Alasan penyesuaian kuota:',
+                                        'Penyesuaian kuota oleh Admin'
+                                      );
+                                      try {
+                                        await updatePackageRemainingSessions(pkg.id, parsed, reason || '');
+                                        await fetchData();
+                                      } catch (err) {
+                                        alert(err?.message || 'Gagal menyesuaikan kuota.');
+                                      }
+                                    }}
+                                    className="text-xs font-bold text-emerald-800 hover:text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    Sesuaikan Kuota
+                                  </button>
                                 </div>
                               </div>
 

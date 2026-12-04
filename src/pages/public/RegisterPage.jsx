@@ -1,13 +1,20 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import { ROLES } from '../../utils/constants'
-import { HiArrowLeft } from 'react-icons/hi2'
+import { HiArrowLeft, HiEnvelope, HiClock, HiKey } from 'react-icons/hi2'
 import { FcGoogle } from 'react-icons/fc'
 
 const RegisterPage = () => {
   const navigate = useNavigate()
-  const { register, loginWithGoogle } = useAuth()
+  const { requestRegisterOtp, verifyRegisterOtp, loginWithGoogle } = useAuth()
+
+  const [otpId, setOtpId] = useState('')
+  const [otpSentTo, setOtpSentTo] = useState('')
+  const [otpCode, setOtpCode] = useState('')
+  const [countdown, setCountdown] = useState(0)
+  const [devHintCode, setDevHintCode] = useState('')
+  const [sendingOtp, setSendingOtp] = useState(false)
 
   const [formData, setFormData] = useState({
     name: '',
@@ -18,46 +25,105 @@ const RegisterPage = () => {
   })
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
+  const [infoMsg, setInfoMsg] = useState('')
   const [loading, setLoading] = useState(false)
   const [googleLoading, setGoogleLoading] = useState(false)
 
-  const handleChange = (e) => {
-    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }))
+  useEffect(() => {
+    if (countdown <= 0) return
+    const timer = setInterval(() => {
+      setCountdown((prev) => (prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [countdown])
+
+  const formatCountdown = (sec) => {
+    const m = Math.floor(sec / 60)
+    const s = sec % 60
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
   }
 
-  const handleSubmit = async (e) => {
+  const handleChange = (e) => {
+    const { name, value } = e.target
+    setFormData((prev) => ({ ...prev, [name]: value }))
+    if (name === 'email' && otpSentTo && value.trim().toLowerCase() !== otpSentTo.toLowerCase()) {
+      setOtpId('')
+      setOtpSentTo('')
+      setOtpCode('')
+      setCountdown(0)
+      setDevHintCode('')
+      setInfoMsg('')
+    }
+  }
+
+  const handleSendOtp = async () => {
+    setError('')
+    setInfoMsg('')
+
+    if (!formData.name.trim() || !formData.email.trim()) {
+      return setError('Isi Nama Lengkap dan Alamat Email terlebih dahulu untuk mengirim OTP.')
+    }
+    if (formData.password.length < 6) {
+      return setError('Kata sandi minimal harus 6 karakter.')
+    }
+    if (formData.password !== formData.confirmPassword) {
+      return setError('Konfirmasi kata sandi tidak cocok.')
+    }
+
+    setSendingOtp(true)
+    try {
+      const res = await requestRegisterOtp({
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        phone: formData.phone.trim(),
+        password: formData.password,
+        confirmPassword: formData.confirmPassword,
+        channel: 'email',
+        role: ROLES?.MEMBER || 'member',
+      })
+      setOtpId(res.otpId || '')
+      setOtpSentTo(res.target || formData.email.trim().toLowerCase())
+      setCountdown(res.expiresInSeconds || 300)
+      setDevHintCode(res.devMode && res.devOtpCode ? res.devOtpCode : '')
+      setInfoMsg(`Kode OTP 6 digit telah dikirim ke Gmail ${res.target || formData.email.trim()}.`)
+    } catch (err) {
+      if (err.code === 'auth/email-already-in-use') {
+        setError('Email sudah terdaftar. Silakan gunakan email lain atau langsung masuk.')
+      } else {
+        setError(err.message || 'Gagal mengirim kode OTP. Silakan periksa data Anda.')
+      }
+    } finally {
+      setSendingOtp(false)
+    }
+  }
+
+  const handleVerifyOtp = async (e) => {
     e.preventDefault()
     setError('')
 
     if (formData.password.length < 6) {
       return setError('Kata sandi minimal harus 6 karakter.')
     }
-
     if (formData.password !== formData.confirmPassword) {
       return setError('Konfirmasi kata sandi tidak cocok.')
+    }
+    if (otpCode.trim().length !== 6) {
+      return setError('Silakan klik "Kirim OTP" lalu masukkan 6 digit kode OTP dari Gmail Anda.')
     }
 
     setLoading(true)
     try {
-      await register({
-        name: formData.name,
-        email: formData.email,
-        phone: formData.phone,
-        password: formData.password,
-        role: ROLES?.MEMBER || 'member',
+      await verifyRegisterOtp({
+        otpId,
+        target: otpSentTo || formData.email.trim().toLowerCase(),
+        email: formData.email.trim(),
+        phone: formData.phone.trim(),
+        channel: 'email',
+        otpCode: otpCode.trim(),
       })
       navigate('/dashboard', { replace: true })
     } catch (err) {
-      switch (err.code) {
-        case 'auth/email-already-in-use':
-          setError('Email sudah terdaftar. Silakan gunakan email lain atau langsung masuk.')
-          break
-        case 'auth/weak-password':
-          setError('Kata sandi terlalu lemah. Minimal 6 karakter.')
-          break
-        default:
-          setError(err.message || 'Gagal melakukan pendaftaran. Silakan coba lagi.')
-      }
+      setError(err.message || 'Kode OTP tidak sesuai atau telah kedaluwarsa (batas waktu 5 menit).')
     } finally {
       setLoading(false)
     }
@@ -78,7 +144,7 @@ const RegisterPage = () => {
   }
 
   return (
-    <div className="h-screen overflow-hidden flex flex-col lg:flex-row bg-[#FAF8F5] text-slate-800 antialiased font-sans selection:bg-emerald-100 selection:text-emerald-900 relative">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#FAF8F5] text-slate-800 antialiased font-sans selection:bg-emerald-100 selection:text-emerald-900 relative">
       {/* NAVBAR */}
       <header className="fixed top-0 left-0 w-full z-40 py-5 pointer-events-none">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -151,7 +217,7 @@ const RegisterPage = () => {
       </div>
 
       {/* KOLOM KANAN: FORMULIR REGISTER */}
-      <div className="w-full lg:w-1/2 bg-white px-6 sm:px-8 xl:px-12 pt-24 pb-8 flex flex-col justify-between h-full overflow-hidden">
+      <div className="w-full lg:w-1/2 bg-white px-6 sm:px-8 xl:px-12 pt-24 pb-8 flex flex-col justify-between min-h-screen">
         <div className="w-full max-w-md mx-auto my-auto py-1">
           <span className="text-xs font-semibold tracking-wider uppercase text-slate-400 block mb-1">
             Daftar Member
@@ -165,14 +231,19 @@ const RegisterPage = () => {
             Lengkapi data diri Anda di bawah ini untuk memulai keanggotaan Volta Tenis.
           </p>
 
-          {/* Alert Error */}
+          {/* Alert Error & Info */}
           {error && (
             <div className="mb-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-600 text-xs font-medium leading-relaxed">
               {error}
             </div>
           )}
+          {infoMsg && (
+            <div className="mb-3 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium leading-relaxed">
+              {infoMsg}
+            </div>
+          )}
 
-          <form onSubmit={handleSubmit} className="space-y-2.5">
+          <form onSubmit={handleVerifyOtp} className="space-y-2.5">
             {/* Baris 1: Nama & Nomor HP */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
@@ -268,8 +339,55 @@ const RegisterPage = () => {
               </label>
             </div>
 
+            {/* Kolom Kode OTP Gmail (di bawah Kata Sandi) */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Kode OTP Gmail
+                </label>
+                {countdown > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                    <HiClock className="w-3 h-3" />
+                    {formatCountdown(countdown)}
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <HiKey className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    placeholder="Kode OTP 6 digit Gmail"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                    className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-mono tracking-widest text-slate-900 placeholder-slate-400 placeholder:font-sans placeholder:tracking-normal focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 transition-colors"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSendOtp}
+                  disabled={sendingOtp || countdown > 240}
+                  className="px-3.5 py-2 rounded-lg border border-emerald-700 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  {sendingOtp ? 'Mengirim...' : otpSentTo ? 'Kirim Ulang' : 'Kirim OTP'}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1">
+                <HiEnvelope className="w-3 h-3 shrink-0" />
+                <span>Kode verifikasi 6 digit dikirim hanya ke Gmail Anda.</span>
+              </p>
+              {devHintCode && (
+                <p className="mt-1.5 font-mono text-[11px] bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200 text-emerald-800">
+                  Mode Uji Lokal — Kode OTP: <strong>{devHintCode}</strong>
+                </p>
+              )}
+            </div>
+
             {/* Tombol Submit */}
-            <div className="pt-1.5">
+            <div className="pt-1">
               <button
                 type="submit"
                 disabled={loading || googleLoading}

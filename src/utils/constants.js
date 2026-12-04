@@ -9,6 +9,20 @@ export const BOOKING_STATUS = {
   COMPLETED_BY_COACH: 'completed_by_coach',
   COMPLETED: 'completed',
   CANCELLED: 'cancelled',
+  HALF_SESSION: 'half_rain',
+  RAIN_RESCHEDULE: 'free_rain',
+};
+
+export const RAIN_CONDITIONS = {
+  FULL: 'full',
+  HALF_RAIN: 'half_rain',
+  FREE_RAIN: 'free_rain',
+};
+
+export const PAYMENT_STATUS_LABELS = {
+  PENDING: 'Menunggu Verifikasi',
+  APPROVED: 'Pembayaran Berhasil',
+  REJECTED: 'Tidak Valid',
 };
 
 export const DUES_STATUS = {

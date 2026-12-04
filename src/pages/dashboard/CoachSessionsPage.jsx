@@ -19,7 +19,29 @@ import {
   
   HiPhone,
   HiDocumentCheck,
+  HiCloud,
 } from 'react-icons/hi2';
+
+const RAIN_REPORT_OPTIONS = {
+  full: {
+    value: 'full',
+    completeTitle: 'Selesai Penuh / Hujan > 30–60 Menit (Paket Hangus)',
+    rainTitle: 'Hujan > 30–60 Menit (Paket Hangus)',
+    desc: 'Latihan berjalan tuntas, indoor, atau hujan turun di atas 30–60 menit. Setelah verifikasi Admin, kuota paket per hari otomatis hangus / terpakai penuh.',
+  },
+  half_rain: {
+    value: 'half_rain',
+    completeTitle: 'Hujan 15–30 Menit (Bayar 1/2 Harga Paket via Admin)',
+    rainTitle: 'Hujan 15–30 Menit (Bayar 1/2 Harga Paket via Admin)',
+    desc: 'Hujan turun antara menit ke-15 sampai 30. Member membayar setengah (1/2) iuran harga paket per hari via Admin, dan kuota sesi dikembalikan utuh setelah verifikasi Admin.',
+  },
+  free_rain: {
+    value: 'free_rain',
+    completeTitle: 'Hujan < 15 Menit (Free Reschedule)',
+    rainTitle: 'Hujan < 15 Menit (Free Reschedule)',
+    desc: 'Hujan turun sebelum menit ke-15. Setelah Admin memverifikasi laporan ini, sistem otomatis mengembalikan kuota sesi hari itu agar Member dapat reschedule di web.',
+  },
+};
 
 export default function CoachSessionsPage() {
   const { userProfile } = useAuth();
@@ -28,7 +50,9 @@ export default function CoachSessionsPage() {
   const [filter, setFilter] = useState('all'); // all, active, reported, completed
   const [selectedSession, setSelectedSession] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [reportMode, setReportMode] = useState('complete'); // 'complete' | 'rain'
   const [coachNotes, setCoachNotes] = useState('');
+  const [rainCondition, setRainCondition] = useState('full');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -57,9 +81,11 @@ export default function CoachSessionsPage() {
     fetchSessions();
   }, [coachId]);
 
-  const handleOpenReportModal = (session) => {
+  const handleOpenReportModal = (session, mode = 'complete') => {
     setSelectedSession(session);
+    setReportMode(mode);
     setCoachNotes('');
+    setRainCondition(mode === 'rain' ? 'free_rain' : 'full');
     setModalOpen(true);
   };
 
@@ -72,14 +98,22 @@ export default function CoachSessionsPage() {
     try {
       await reportBookingCompleted(selectedSession.id, {
         coachNotes,
+        rainCondition,
         coachUid: coachId,
         coachName,
         bookingData: selectedSession,
       });
 
-      setSuccessMsg(
-        `Sesi bersama ${selectedSession.userName || 'Member'} berhasil dilaporkan selesai! Admin telah diberitahu bahwa Anda telah siap melatih kembali.`
-      );
+      const msgByCondition =
+        rainCondition === 'free_rain'
+          ? `Laporan Rain Rules (< 15 menit - Free Reschedule) untuk ${selectedSession.userName || 'Member'} berhasil dikirim ke Admin untuk verifikasi.`
+          : rainCondition === 'half_rain'
+            ? `Laporan Rain Rules (15–30 menit - Bayar 1/2 Harga via Admin) untuk ${selectedSession.userName || 'Member'} berhasil dikirim ke Admin untuk verifikasi.`
+            : reportMode === 'rain'
+              ? `Laporan Rain Rules (> 30–60 menit - Paket Hangus) untuk ${selectedSession.userName || 'Member'} berhasil dikirim ke Admin untuk verifikasi.`
+              : `Sesi bersama ${selectedSession.userName || 'Member'} berhasil dilaporkan selesai! Admin telah diberitahu bahwa Anda telah siap melatih kembali.`;
+
+      setSuccessMsg(msgByCondition);
       setModalOpen(false);
       await fetchSessions();
       setTimeout(() => setSuccessMsg(''), 6000);
@@ -291,18 +325,41 @@ export default function CoachSessionsPage() {
                       {s.coachNotes}
                     </div>
                   )}
+
+                  {/* Label Kondisi Hujan yang Dilaporkan */}
+                  {(isReported || isCompleted) && (s.rainCondition === 'free_rain' || s.rainCondition === 'half_rain') && (
+                    <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 mb-3 flex items-center gap-2">
+                      <HiCloud className="w-4 h-4 text-sky-600 shrink-0" />
+                      <span className="font-semibold">
+                        {s.rainCondition === 'free_rain'
+                          ? 'Rain Rules Dilaporkan: Hujan < 15 Menit (Free Reschedule)'
+                          : 'Rain Rules Dilaporkan: Hujan 15–30 Menit (Bayar 1/2 via Admin)'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Tombol Aksi Pelapor */}
                 <div className="pt-3 border-t border-slate-100">
                   {isConfirmed && (
-                    <button
-                      onClick={() => handleOpenReportModal(s)}
-                      className="w-full py-2.5 px-4 bg-[#163D2B] hover:bg-[#112F21] active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2"
-                    >
-                      <HiCheckCircle className="w-4 h-4 text-emerald-300" />
-                      <span>Laporkan Selesai Melatih</span>
-                    </button>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenReportModal(s, 'complete')}
+                        className="w-full py-2.5 px-3 bg-[#163D2B] hover:bg-[#112F21] active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5"
+                      >
+                        <HiCheckCircle className="w-4 h-4 text-emerald-300 shrink-0" />
+                        <span>Laporkan Selesai Melatih</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenReportModal(s, 'rain')}
+                        className="w-full py-2.5 px-3 bg-sky-50 hover:bg-sky-100 active:scale-[0.98] text-sky-900 border border-sky-300 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5"
+                      >
+                        <HiCloud className="w-4 h-4 text-sky-600 shrink-0" />
+                        <span>Laporkan Rain Rules</span>
+                      </button>
+                    </div>
                   )}
 
                   {isReported && (
@@ -330,17 +387,29 @@ export default function CoachSessionsPage() {
         </div>
       )}
 
-      {/* Modal Lapor Selesai Melatih */}
+      {/* Modal Lapor Selesai Melatih / Rain Rules */}
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Laporkan Selesai Melatih"
+        title={reportMode === 'rain' ? 'Laporkan Rain Rules ke Admin' : 'Laporkan Selesai Melatih'}
       >
         {selectedSession && (
           <form onSubmit={handleReportSubmit} className="space-y-4">
-            <div className="p-3.5 bg-emerald-50/70 rounded-xl border border-emerald-200">
-              <p className="text-xs text-emerald-900 font-bold mb-1">
-                Konfirmasi Penyelesaian Sesi Latihan
+            <div
+              className={`p-3.5 rounded-xl border ${
+                reportMode === 'rain'
+                  ? 'bg-sky-50/80 border-sky-200'
+                  : 'bg-emerald-50/70 border-emerald-200'
+              }`}
+            >
+              <p
+                className={`text-xs font-bold mb-1 ${
+                  reportMode === 'rain' ? 'text-sky-900' : 'text-emerald-900'
+                }`}
+              >
+                {reportMode === 'rain'
+                  ? 'Laporkan Kondisi Hujan (Rain Rules Outdoor) untuk Verifikasi Admin'
+                  : 'Konfirmasi Penyelesaian Sesi Latihan'}
               </p>
               <p className="text-xs text-slate-600">
                 Murid: <strong className="text-slate-900">{selectedSession.userName}</strong>
@@ -358,14 +427,62 @@ export default function CoachSessionsPage() {
             </div>
 
             <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {reportMode === 'rain'
+                  ? 'Pilih Durasi Hujan / Ketentuan Rain Rules'
+                  : 'Kondisi Pelaksanaan / Kebijakan Hujan Outdoor'}
+              </label>
+              <div className="space-y-2">
+                {(reportMode === 'rain'
+                  ? ['free_rain', 'half_rain', 'full']
+                  : ['full', 'half_rain', 'free_rain']
+                ).map((key) => {
+                  const opt = RAIN_REPORT_OPTIONS[key];
+                  const optionTitle = reportMode === 'rain' ? opt.rainTitle : opt.completeTitle;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                        rainCondition === opt.value
+                          ? reportMode === 'rain'
+                            ? 'bg-sky-50 border-sky-600 text-sky-950'
+                            : 'bg-emerald-50 border-emerald-700 text-emerald-950'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="rainCondition"
+                        value={opt.value}
+                        checked={rainCondition === opt.value}
+                        onChange={(e) => setRainCondition(e.target.value)}
+                        className="mt-0.5 text-emerald-800"
+                      />
+                      <div className="text-xs">
+                        <p className="font-bold">{optionTitle}</p>
+                        <p className="text-slate-500 mt-0.5">{opt.desc}</p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Catatan / Evaluasi Latihan (Opsional)
+                {reportMode === 'rain'
+                  ? 'Keterangan Waktu Hujan / Catatan Lapangan (Opsional)'
+                  : 'Catatan / Evaluasi Latihan (Opsional)'}
               </label>
               <textarea
                 rows={3}
                 value={coachNotes}
                 onChange={(e) => setCoachNotes(e.target.value)}
-                placeholder="Contoh: Fokus latihan forehand topspin dan servis silang. Murid menunjukkan perkembangan konsistensi reli."
+                placeholder={
+                  reportMode === 'rain'
+                    ? 'Contoh: Hujan deras turun di menit ke-12, lapangan tergenang sehingga sesi dihentikan.'
+                    : 'Contoh: Fokus latihan forehand topspin dan servis silang. Murid menunjukkan perkembangan konsistensi reli.'
+                }
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700"
               />
             </div>
@@ -373,8 +490,17 @@ export default function CoachSessionsPage() {
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600 flex items-start gap-2">
               <HiDocumentCheck className="w-4 h-4 text-emerald-800 shrink-0 mt-0.5" />
               <span>
-                Dengan menekan tombol di bawah, notifikasi seketika akan dikirimkan ke web/aplikasi
-                Admin bahwa sesi ini telah selesai dan Anda <strong>telah siap melatih sesi berikutnya</strong>.
+                {reportMode === 'rain' ? (
+                  <>
+                    Laporan kondisi hujan akan langsung dikirim ke web Admin untuk{' '}
+                    <strong>verifikasi manual Admin</strong> sesuai ketentuan Rain Rules.
+                  </>
+                ) : (
+                  <>
+                    Dengan menekan tombol di bawah, notifikasi seketika akan dikirimkan ke web/aplikasi
+                    Admin bahwa sesi ini telah selesai dan Anda <strong>telah siap melatih sesi berikutnya</strong>.
+                  </>
+                )}
               </span>
             </div>
 
@@ -390,9 +516,9 @@ export default function CoachSessionsPage() {
                 type="submit"
                 variant="primary"
                 loading={submitting}
-                className="bg-[#163D2B] hover:bg-[#112F21]"
+                className={reportMode === 'rain' ? 'bg-sky-700 hover:bg-sky-800' : 'bg-[#163D2B] hover:bg-[#112F21]'}
               >
-                Kirim Laporan ke Admin
+                {reportMode === 'rain' ? 'Kirim Rain Rules ke Admin' : 'Kirim Laporan ke Admin'}
               </Button>
             </div>
           </form>

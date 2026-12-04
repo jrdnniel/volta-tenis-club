@@ -3,10 +3,10 @@ import { ROLES } from '../../utils/constants';
 import { HiChatBubbleLeftRight } from 'react-icons/hi2';
 
 const FloatingChatButton = () => {
-  const { userProfile, role } = useAuth();
+  const { userProfile } = useAuth();
 
   // Hanya tampilkan untuk member (atau guest di dashboard jika ada)
-  const isMember = role === ROLES.MEMBER || (!role && userProfile?.role === 'member');
+  const isMember = userProfile?.role === ROLES.MEMBER;
   if (!isMember) return null;
 
   const waUrl =

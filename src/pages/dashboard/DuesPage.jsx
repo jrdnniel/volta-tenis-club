@@ -3,7 +3,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import {
   getAllDuesPaymentsForAdmin,
   confirmDuesPaymentByAdmin,
+  rejectDuesPaymentByAdmin,
 } from '../../services/duesService';
+import { resolveAssetUrl } from '../../config/api';
 import Spinner from '../../components/common/Spinner';
 import Modal from '../../components/common/Modal';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
@@ -35,9 +37,12 @@ const DuesPage = () => {
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Modal konfirmasi
+  // Modal konfirmasi & tolak
   const [confirmModal, setConfirmModal] = useState(false);
   const [selectedItem, setSelectedItem] = useState(null);
+  const [rejectModal, setRejectModal] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectingId, setRejectingId] = useState(null);
 
   const fetchData = async () => {
     try {
@@ -104,6 +109,36 @@ const DuesPage = () => {
       setErrorMsg('Terjadi kesalahan saat mengonfirmasi pembayaran: ' + err.message);
     } finally {
       setConfirmingId(null);
+    }
+  };
+
+  const handleOpenRejectModal = (item) => {
+    setSelectedItem(item);
+    setRejectReason(item.rejectReason || 'Bukti transfer belum sesuai / dana belum masuk');
+    setRejectModal(true);
+  };
+
+  const handleRejectPayment = async () => {
+    if (!selectedItem) return;
+    setRejectingId(selectedItem.id);
+    setErrorMsg('');
+    try {
+      await rejectDuesPaymentByAdmin(selectedItem, rejectReason.trim() || 'Tidak Valid');
+      setPayments((prev) =>
+        prev.map((p) =>
+          p.id === selectedItem.id || (p.packageDocId && p.packageDocId === selectedItem.packageDocId)
+            ? { ...p, status: DUES_STATUS.UNPAID, paymentStatus: 'rejected', rejectReason: rejectReason.trim() }
+            : p
+        )
+      );
+      setSuccessMsg(`Pembayaran ${selectedItem.userName} ditandai Tidak Valid. Member telah dinotifikasi untuk unggah ulang bukti.`);
+      setRejectModal(false);
+      setSelectedItem(null);
+      setTimeout(() => setSuccessMsg(''), 6000);
+    } catch (err) {
+      setErrorMsg('Gagal menolak pembayaran: ' + (err?.message || 'Terjadi kesalahan'));
+    } finally {
+      setRejectingId(null);
     }
   };
 
@@ -378,18 +413,25 @@ const DuesPage = () => {
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider ${
                           isLunas
                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : item.paymentStatus === 'rejected'
+                            ? 'bg-red-100 text-red-800 border border-red-200'
                             : 'bg-amber-100 text-amber-900 border border-amber-300 animate-pulse'
                         }`}
                       >
                         {isLunas ? (
                           <>
                             <HiCheckCircle className="w-4 h-4 text-emerald-700" />
-                            <span>LUNAS</span>
+                            <span>PEMBAYARAN BERHASIL (LUNAS)</span>
+                          </>
+                        ) : item.paymentStatus === 'rejected' ? (
+                          <>
+                            <HiXMark className="w-4 h-4 text-red-700" />
+                            <span>TIDAK VALID (MENUNGGU UNGGAH ULANG)</span>
                           </>
                         ) : (
                           <>
                             <HiClock className="w-4 h-4 text-amber-700" />
-                            <span>BELUM LUNAS • MENUNGGU KONFIRMASI ADMIN</span>
+                            <span>MENUNGGU VERIFIKASI ADMIN</span>
                           </>
                         )}
                       </span>
@@ -465,7 +507,23 @@ const DuesPage = () => {
                           <span>No. HP/WA: <strong className="text-slate-800">{item.userPhone}</strong></span>
                         </div>
                       )}
+
+                      {item.proofUrl && (
+                        <a
+                          href={resolveAssetUrl(item.proofUrl)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-800 font-bold hover:bg-sky-100"
+                        >
+                          <span>Lihat Bukti Transfer</span>
+                        </a>
+                      )}
                     </div>
+                    {item.paymentStatus === 'rejected' && item.rejectReason && (
+                      <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1">
+                        <strong>Alasan Tidak Valid:</strong> {item.rejectReason}
+                      </p>
+                    )}
                   </div>
 
                   {/* Bagian Nominal & Tombol Konfirmasi Admin */}
@@ -489,7 +547,17 @@ const DuesPage = () => {
                             title="Konfirmasi pembayaran member telah lunas"
                           >
                             <HiCheckCircle className="w-5 h-5 text-emerald-200" />
-                            <span>Konfirmasi Lunas</span>
+                            <span>Pembayaran Berhasil</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleOpenRejectModal(item)}
+                            disabled={rejectingId === item.id}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                            title="Tandai bukti pembayaran tidak valid"
+                          >
+                            <HiXMark className="w-4 h-4" />
+                            <span>Tidak Valid</span>
                           </button>
 
                           {waMemberUrl && (
@@ -565,6 +633,28 @@ const DuesPage = () => {
                   {formatCurrency(selectedItem.amount)}
                 </strong>
               </div>
+              {selectedItem.proofUrl && (
+                <div className="pt-2 border-t border-slate-200/70 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 font-semibold">Bukti Transfer Terlampir:</span>
+                    <a
+                      href={resolveAssetUrl(selectedItem.proofUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-emerald-700 underline font-bold"
+                    >
+                      Buka File Asli
+                    </a>
+                  </div>
+                  {!String(selectedItem.proofUrl).toLowerCase().endsWith('.pdf') && (
+                    <img
+                      src={resolveAssetUrl(selectedItem.proofUrl)}
+                      alt="Bukti Transfer"
+                      className="max-h-48 w-full object-contain rounded-lg border border-slate-200 bg-white"
+                    />
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-3 pt-2">
@@ -590,6 +680,51 @@ const DuesPage = () => {
                     <span>Konfirmasi Lunas Sekarang</span>
                   </>
                 )}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal Tolak Pembayaran (Tidak Valid) */}
+      <Modal
+        isOpen={rejectModal}
+        onClose={() => setRejectModal(false)}
+        title="Tandai Pembayaran Tidak Valid"
+        size="sm"
+      >
+        {selectedItem && (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Pembayaran <strong>{selectedItem.packageName}</strong> atas nama <strong>{selectedItem.userName}</strong> akan ditandai Tidak Valid dan Member dapat mengunggah ulang bukti transfer.
+            </p>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Alasan Penolakan / Catatan untuk Member
+              </label>
+              <textarea
+                rows={3}
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="Contoh: Nominal tidak sesuai atau foto struk buram."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-red-600"
+              />
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setRejectModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleRejectPayment}
+                disabled={rejectingId === selectedItem.id}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+              >
+                {rejectingId === selectedItem.id ? 'Menyimpan...' : 'Tandai Tidak Valid'}
               </button>
             </div>
           </div>

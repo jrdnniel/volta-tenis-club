@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import StatusChip from '../common/StatusChip';
 import Button from '../common/Button';
 import { formatDate } from '../../utils/formatters';
@@ -10,14 +11,29 @@ import {
   HiUserCircle,
   HiXMark,
   HiInformationCircle,
+  HiCheckBadge,
 } from 'react-icons/hi2';
 
-const BookingCard = ({ booking, onCancel, showUser = false, cancelLoading = false }) => {
+const BookingCard = ({
+  booking,
+  onCancel,
+  onMemberConfirm,
+  showUser = false,
+  cancelLoading = false,
+  confirmLoading = false,
+}) => {
+  const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const isConfirmed = booking.status === BOOKING_STATUS.CONFIRMED;
+  const isReportedByCoach = booking.status === BOOKING_STATUS.COMPLETED_BY_COACH;
 
-  // Cek apakah jadwal sesi di masa mendatang
+  // Cek apakah jadwal sesi >= H-24 jam ke depan
   const bookingDate = new Date(booking.date + 'T' + booking.startTime);
-  const canCancel = isConfirmed && bookingDate > new Date();
+  const hoursUntilStart = (bookingDate.getTime() - Date.now()) / (3600 * 1000);
+  const isFuture = hoursUntilStart > 0;
+  const canSelfCancel = isConfirmed && hoursUntilStart >= 24;
+  const canMemberConfirm =
+    !booking.memberConfirmedAt &&
+    (isReportedByCoach || (isConfirmed && hoursUntilStart <= 0));
 
   const isCourtAssigned = Boolean(
     booking.courtId &&
@@ -27,9 +43,9 @@ const BookingCard = ({ booking, onCancel, showUser = false, cancelLoading = fals
   return (
     <div
       className={`bg-white rounded-2xl border p-5 transition-all duration-200 ${
-        isConfirmed
+        isConfirmed || isReportedByCoach
           ? 'border-slate-200 hover:shadow-md'
-          : 'border-slate-100 opacity-60'
+          : 'border-slate-100 opacity-85'
       }`}
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -147,7 +163,7 @@ const BookingCard = ({ booking, onCancel, showUser = false, cancelLoading = fals
                   <p className="text-xs text-amber-900 bg-amber-50/80 px-2.5 py-1.5 rounded-lg border border-amber-200/70 flex items-start gap-1.5 leading-relaxed">
                     <HiInformationCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                     <span>
-                      <strong>Aturan Hujan Outdoor:</strong> &lt;15 mnt (reschedule free tanpa potong kuota), 15-30 mnt (hitung 1/2 sesi & opsi bayar 1/2 sesi agar paket tetap utuh), &gt;30 mnt (hitung full 1 sesi).
+                      <strong>Aturan Hujan Outdoor:</strong> &lt;15 mnt (reschedule free di web, kuota kembali otomatis), 15-30 mnt (bayar 1/2 harga paket per hari via Admin, kuota tetap utuh), &gt;30-60 mnt (kuota paket per hari hangus).
                     </span>
                   </p>
                 )}
@@ -169,21 +185,86 @@ const BookingCard = ({ booking, onCancel, showUser = false, cancelLoading = fals
                 <p className="mt-0.5 leading-relaxed">{booking.coachNotes}</p>
               </div>
             )}
+
+            {/* Info Kebijakan Hujan Outdoor */}
+            {(booking.rainCondition === 'half_rain' || booking.rainCondition === 'free_rain') && (
+              <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900 space-y-0.5 mt-1">
+                <p className="font-bold">
+                  {booking.rainCondition === 'half_rain'
+                    ? 'Kebijakan Hujan (15–30 Menit): Bayar 1/2 Harga Paket per Hari via Admin (Kuota Paket Tetap Utuh)'
+                    : 'Kebijakan Hujan (< 15 Menit): Free Reschedule (Kuota Dikembalikan Otomatis)'}
+                </p>
+              </div>
+            )}
+
+            {booking.memberConfirmedAt && (
+              <p className="text-xs text-emerald-700 font-semibold inline-flex items-center gap-1 mt-1">
+                <HiCheckBadge className="w-4 h-4" />
+                <span>Anda telah mengonfirmasi sesi berakhir</span>
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Tombol Batalkan */}
-        {canCancel && onCancel && (
-          <Button
-            variant="danger"
-            size="sm"
-            icon={HiXMark}
-            onClick={() => onCancel(booking.id)}
-            loading={cancelLoading}
-          >
-            Batalkan Sesi
-          </Button>
-        )}
+        {/* Actions Column */}
+        <div className="flex flex-col items-end gap-2 shrink-0">
+          {canMemberConfirm && onMemberConfirm && !confirmEndOpen && (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={HiCheckBadge}
+              onClick={() => setConfirmEndOpen(true)}
+              loading={confirmLoading}
+            >
+              Konfirmasi Sesi Berakhir
+            </Button>
+          )}
+
+          {confirmEndOpen && onMemberConfirm && (
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-right space-y-2 max-w-xs">
+              <p className="text-emerald-950 font-semibold">
+                Konfirmasi bahwa sesi latihan ini telah berakhir?
+              </p>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmEndOpen(false)}
+                  className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-600 font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <Button
+                  size="sm"
+                  loading={confirmLoading}
+                  onClick={async () => {
+                    await onMemberConfirm(booking.id);
+                    setConfirmEndOpen(false);
+                  }}
+                >
+                  Ya, Konfirmasi Selesai
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Tombol Batalkan (H-24 Jam) */}
+          {canSelfCancel && onCancel && (
+            <Button
+              variant="danger"
+              size="sm"
+              icon={HiXMark}
+              onClick={() => onCancel(booking.id)}
+              loading={cancelLoading}
+            >
+              Batalkan Sesi
+            </Button>
+          )}
+          {isConfirmed && isFuture && !canSelfCancel && (
+            <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md font-medium">
+              Pembatalan mandiri tutup (&lt; H-24 Jam)
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

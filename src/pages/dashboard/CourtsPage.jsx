@@ -22,12 +22,6 @@ import {
   HiMapPin,
   HiBanknotes,
 } from 'react-icons/hi2';
-import {
-  collection,
-  getDocs,
-  query,
-} from 'firebase/firestore';
-import { db } from '../../config/firebase';
 
 const CourtsPage = () => {
   const [courts, setCourts] = useState([]);
@@ -51,10 +45,7 @@ const CourtsPage = () => {
   const fetchCourts = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, 'courts'));
-      const snapshot = await getDocs(q);
-      const data = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-      // Urutkan: aktif dulu, lalu berdasarkan nama
+      const data = await getAllCourts(true);
       data.sort((a, b) => {
         if (a.isActive !== b.isActive) return b.isActive ? 1 : -1;
         return (a.name || '').localeCompare(b.name || '');

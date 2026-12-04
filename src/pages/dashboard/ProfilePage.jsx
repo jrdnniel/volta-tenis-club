@@ -72,10 +72,10 @@ const ProfilePage = () => {
     setPhotoUploading(true);
 
     try {
-      // 1. Unggah foto via Firebase Storage (dengan fallback otomatis cepat ke Firestore Data URL)
+      // 1. Unggah foto ke server backend (dengan fallback terkompresi)
       const photoURL = await uploadProfilePhoto(uid, file);
 
-      // 2. Simpan permanen ke database Firestore users/{uid}
+      // 2. Simpan permanen ke database MySQL
       await updateProfilePhoto(photoURL);
 
       setPhotoSuccessMsg('Foto profil berhasil diperbarui!');
@@ -183,29 +183,35 @@ const ProfilePage = () => {
           ======================================================== */}
       <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
         {/* Header Visual Gradasi Khas Klub */}
-        <div className="h-24 bg-gradient-to-r from-[#F4F1EA] via-[#EAE5D9] to-[#E2DDD0] relative p-4 flex justify-between items-start">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/90 backdrop-blur-xs text-xs font-bold text-slate-700 shadow-2xs">
+        <div className="h-20 bg-gradient-to-r from-[#F4F1EA] via-[#EAE5D9] to-[#E2DDD0] px-6 py-4 flex justify-end items-start gap-2">
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 backdrop-blur-xs text-xs font-semibold text-slate-700 shadow-2xs">
             <HiCheckBadge className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Anggota Terdaftar Volta</span>
+            <span>
+              {userProfile?.role === 'coach'
+                ? 'Pelatih Terdaftar Volta'
+                : userProfile?.role === 'admin'
+                ? 'Admin Terdaftar Volta'
+                : 'Anggota Terdaftar Volta'}
+            </span>
           </span>
 
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 backdrop-blur-xs text-xs font-bold text-emerald-800 border border-emerald-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 " />
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
             <span>Akun Aktif</span>
           </span>
         </div>
 
         {/* Konten Foto & Data Utama */}
-        <div className="px-6 -mt-12 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-5 pb-6">
-          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-5">
-            {/* Avatar dengan Overlapping Tombol Kamera */}
-            <div className="relative group">
-              <div className="relative w-24 h-24 rounded-xl ring-4 ring-white shadow-md overflow-hidden bg-white flex items-center justify-center">
+        <div className="px-6 -mt-11 pb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-5">
+          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-4 sm:gap-5">
+            {/* Avatar Bulat dengan Tombol Kamera */}
+            <div className="relative group shrink-0">
+              <div className="relative w-24 h-24 rounded-full ring-4 ring-white shadow-md overflow-hidden bg-white flex items-center justify-center">
                 <Avatar
                   src={userProfile?.photoURL}
                   name={userProfile?.displayName}
                   size="2xl"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full !ring-0 object-cover"
                 />
 
                 {photoUploading && (
@@ -222,7 +228,7 @@ const ProfilePage = () => {
                 onClick={() => fileInputRef.current?.click()}
                 disabled={photoUploading}
                 title="Ganti Foto Profil"
-                className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-emerald-800 text-white flex items-center justify-center shadow-md hover:bg-emerald-900 active:scale-95 transition-all border-2 border-white disabled:opacity-50 cursor-pointer"
+                className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-emerald-800 text-white flex items-center justify-center shadow-md hover:bg-emerald-900 active:scale-95 transition-all border-2 border-white disabled:opacity-50 cursor-pointer"
               >
                 <HiCamera className="w-4 h-4" />
               </button>
@@ -238,25 +244,25 @@ const ProfilePage = () => {
             />
 
             {/* Nama & Email */}
-            <div className="text-center sm:text-left space-y-1">
+            <div className="text-center sm:text-left sm:pt-12 sm:pb-1 space-y-1">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight capitalize">
                   {userProfile?.displayName || 'Pengguna Volta'}
                 </h2>
-                <Badge color={currentRole.color} className="flex items-center gap-1 font-bold text-xs py-1 px-2.5">
+                <Badge color={currentRole.color} className="inline-flex items-center gap-1 font-bold text-xs py-0.5 px-2.5">
                   <RoleIcon className="w-3.5 h-3.5" />
-                  {currentRole.label}
+                  <span>{currentRole.label}</span>
                 </Badge>
               </div>
               <p className="text-xs sm:text-sm text-slate-500 font-medium flex items-center justify-center sm:justify-start gap-1.5">
-                <HiEnvelope className="w-4 h-4 text-slate-400" />
+                <HiEnvelope className="w-4 h-4 text-slate-400 shrink-0" />
                 <span>{userProfile?.email}</span>
               </p>
             </div>
           </div>
 
           {/* Tombol Aksi Foto Profil */}
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2.5 sm:pb-1 shrink-0">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -380,7 +386,7 @@ const ProfilePage = () => {
                 <HiLockClosed className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
               </div>
               <span className="text-xs text-slate-400 mt-1 block">
-                Email terikat langsung dengan akun autentikasi Firebase Anda.
+                Email terikat langsung dengan akun autentikasi Anda.
               </span>
             </div>
 

@@ -1,20 +1,7 @@
-import {
-  collection,
-  doc,
-  addDoc,
-  updateDoc,
-  query,
-  where,
-  onSnapshot,
-  serverTimestamp,
-  getDocs,
-} from 'firebase/firestore';
-import { db } from '../config/firebase';
-
-const NOTIFICATIONS_COLLECTION = 'notifications';
+import { apiRequest } from '../config/api';
 
 /**
- * Buat notifikasi baru di Firestore
+ * Buat notifikasi baru di MySQL melalui backend API
  */
 export const createNotification = async ({
   type = 'SESSION_COMPLETED',
@@ -24,72 +11,60 @@ export const createNotification = async ({
   coachId = null,
   coachName = '',
   targetRole = 'admin',
+  role = null,
   userId = null,
+  link = null,
   metadata = {},
 }) => {
-  try {
-    const docRef = await addDoc(collection(db, NOTIFICATIONS_COLLECTION), {
+  const data = await apiRequest('/api/notifications', {
+    method: 'POST',
+    body: JSON.stringify({
       type,
       title,
       message,
       bookingId,
       coachId,
       coachName,
-      targetRole,
+      targetRole: targetRole || role || 'admin',
       userId,
-      read: false,
-      createdAt: serverTimestamp(),
-      ...metadata,
-    });
-    return docRef.id;
-  } catch (error) {
-    console.error('Error creating notification:', error);
-    throw error;
-  }
+      link,
+      metadata,
+    }),
+  });
+  return data.id;
 };
 
 /**
- * Berlangganan (realtime listener) notifikasi untuk role tertentu (Admin / Member / Coach)
- * Menggunakan onSnapshot agar update seketika saat ada event
+ * Berlangganan notifikasi secara berkala (polling setiap 5 detik)
+ * Menjaga antarmuka tetap kompatibel dengan unsubscribe()
  */
-export const subscribeToNotifications = (targetRole, callback, userId = null) => {
-  let q;
-  if (targetRole === 'member' && userId) {
-    q = query(
-      collection(db, NOTIFICATIONS_COLLECTION),
-      where('targetRole', '==', 'member'),
-      where('userId', '==', userId)
-    );
-  } else {
-    q = query(
-      collection(db, NOTIFICATIONS_COLLECTION),
-      where('targetRole', '==', targetRole)
-    );
-  }
+export const subscribeToNotifications = (_targetRole, callback) => {
+  let active = true;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const notifications = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...d.data(),
-        createdAt: d.data().createdAt?.toDate ? d.data().createdAt.toDate() : new Date(),
+  const fetchLatest = async () => {
+    if (!active) return;
+    try {
+      const rows = await apiRequest('/api/notifications');
+      if (!active) return;
+      const normalized = (rows || []).map((n) => ({
+        ...n,
+        createdAt: n.createdAt ? new Date(n.createdAt) : new Date(),
       }));
-
-      // Urutkan dari notifikasi terbaru di sisi client (menghindari composite index)
-      notifications.sort((a, b) => {
-        const timeA = a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
-        const timeB = b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
-        return timeB - timeA;
-      });
-
-      callback(notifications);
-    },
-    (error) => {
-      console.error('Error listening to notifications:', error);
-      callback([]);
+      callback(normalized);
+    } catch (err) {
+      if (active) {
+        console.error('Error fetching notifications:', err);
+      }
     }
-  );
+  };
+
+  fetchLatest();
+  const intervalId = setInterval(fetchLatest, 5000);
+
+  return () => {
+    active = false;
+    clearInterval(intervalId);
+  };
 };
 
 /**
@@ -97,10 +72,8 @@ export const subscribeToNotifications = (targetRole, callback, userId = null) =>
  */
 export const markNotificationAsRead = async (notificationId) => {
   try {
-    const docRef = doc(db, NOTIFICATIONS_COLLECTION, notificationId);
-    await updateDoc(docRef, {
-      read: true,
-      readAt: serverTimestamp(),
+    await apiRequest(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH',
     });
   } catch (error) {
     console.error('Error marking notification as read:', error);
@@ -110,33 +83,12 @@ export const markNotificationAsRead = async (notificationId) => {
 /**
  * Tandai seluruh notifikasi unread milik role tertentu sebagai telah dibaca
  */
-export const markAllNotificationsAsRead = async (targetRole, userId = null) => {
+export const markAllNotificationsAsRead = async () => {
   try {
-    let q;
-    if (targetRole === 'member' && userId) {
-      q = query(
-        collection(db, NOTIFICATIONS_COLLECTION),
-        where('targetRole', '==', 'member'),
-        where('userId', '==', userId),
-        where('read', '==', false)
-      );
-    } else {
-      q = query(
-        collection(db, NOTIFICATIONS_COLLECTION),
-        where('targetRole', '==', targetRole),
-        where('read', '==', false)
-      );
-    }
-    const snap = await getDocs(q);
-    const promises = snap.docs.map((d) =>
-      updateDoc(doc(db, NOTIFICATIONS_COLLECTION, d.id), {
-        read: true,
-        readAt: serverTimestamp(),
-      })
-    );
-    await Promise.all(promises);
+    await apiRequest('/api/notifications/read-all', {
+      method: 'POST',
+    });
   } catch (error) {
     console.error('Error marking all notifications as read:', error);
   }
 };
-

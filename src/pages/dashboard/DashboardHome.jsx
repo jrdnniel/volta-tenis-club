@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
-import { db } from '../../config/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { ROLES, BOOKING_STATUS, DUES_STATUS } from '../../utils/constants';
+import { getAllBookings, getCoachBookings, getMyBookings } from '../../services/bookingService';
+import { getAllMembers, getAllCoaches } from '../../services/memberService';
+import { getDuesByStatus } from '../../services/duesService';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import Card from '../../components/common/Card';
 import StatusChip from '../../components/common/StatusChip';
@@ -115,16 +116,14 @@ const DashboardHome = () => {
 
     const uid = userProfile.uid || userProfile.id;
     const today = getTodayStr();
+    let active = true;
 
-    let unsubBookings = () => {};
+    const loadDashboardData = async () => {
+      if (isAdmin) {
+        try {
+          const allBookings = await getAllBookings();
+          if (!active) return;
 
-    if (isAdmin) {
-      // 1. Admin: realtime listener untuk seluruh bookings
-      const bookingsQuery = query(collection(db, 'bookings'));
-      unsubBookings = onSnapshot(
-        bookingsQuery,
-        (snap) => {
-          const allBookings = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           const confirmedBookings = allBookings.filter(
             (b) => b.status === BOOKING_STATUS.CONFIRMED
           );
@@ -132,7 +131,6 @@ const DashboardHome = () => {
             (b) => b.date === today && b.status !== BOOKING_STATUS.CANCELLED
           );
 
-          // Urutkan tanggal dan jam terbaru
           const sorted = [...allBookings].sort((a, b) => {
             const dateDiff = (b.date || '').localeCompare(a.date || '');
             if (dateDiff !== 0) return dateDiff;
@@ -146,31 +144,28 @@ const DashboardHome = () => {
           }));
           setRecentBookings(sorted.slice(0, 5));
           setLoading(false);
-        },
-        (err) => {
-          console.error('Error listening to bookings (admin):', err);
-          setLoading(false);
+        } catch (err) {
+          console.error('Error loading bookings (admin):', err);
+          if (active) setLoading(false);
         }
-      );
 
-      // Data ekstra admin (users, dues, packages)
-      const fetchAdminExtra = async () => {
         try {
-          const [membersSnap, coachesSnap, duesSnap] = await Promise.all([
-            getDocs(query(collection(db, 'users'), where('role', '==', ROLES.MEMBER), where('isActive', '==', true))),
-            getDocs(query(collection(db, 'users'), where('role', '==', ROLES.COACH), where('isActive', '==', true))),
-            getDocs(query(collection(db, 'dues'), where('status', 'in', [DUES_STATUS.UNPAID, DUES_STATUS.PARTIAL]))),
+          const [membersList, coachesList, unpaidDuesList, allPackages] = await Promise.all([
+            getAllMembers(true),
+            getAllCoaches(false),
+            getDuesByStatus([DUES_STATUS.UNPAID, DUES_STATUS.PARTIAL]),
+            getAllPackageOrders(),
           ]);
+          if (!active) return;
 
           setStats((prev) => ({
             ...prev,
-            totalMembers: membersSnap.size,
-            activeCoaches: coachesSnap.size,
-            unpaidDues: duesSnap.size,
+            totalMembers: membersList.length,
+            activeCoaches: coachesList.length,
+            unpaidDues: unpaidDuesList.length,
           }));
-          setRecentDues(duesSnap.docs.map((d) => ({ id: d.id, ...d.data() })).slice(0, 5));
+          setRecentDues(unpaidDuesList.slice(0, 5));
 
-          const allPackages = await getAllPackageOrders();
           const expCount = allPackages.filter(
             (p) =>
               p.status === 'active' &&
@@ -182,23 +177,10 @@ const DashboardHome = () => {
         } catch (e) {
           console.error('Error fetching admin extra stats:', e);
         }
-      };
-      fetchAdminExtra();
-
-    } else if (isCoach) {
-      // 2. Coach: realtime listener untuk sesi mengajar coach
-      const coachNameNorm = (userProfile.displayName || '').trim().toLowerCase();
-      const bookingsQuery = query(collection(db, 'bookings'));
-
-      unsubBookings = onSnapshot(
-        bookingsQuery,
-        (snap) => {
-          const allBookings = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          const myCoachBookings = allBookings.filter((b) => {
-            if (b.coachId && (b.coachId === uid || b.coachId === userProfile.uid)) return true;
-            if (coachNameNorm && b.coachName && b.coachName.trim().toLowerCase() === coachNameNorm) return true;
-            return false;
-          });
+      } else if (isCoach) {
+        try {
+          const myCoachBookings = await getCoachBookings(uid);
+          if (!active) return;
 
           const activeBookings = myCoachBookings.filter(
             (b) => b.status === BOOKING_STATUS.CONFIRMED
@@ -224,35 +206,19 @@ const DashboardHome = () => {
           setRecentBookings(sorted.slice(0, 5));
           setRecentDues([]);
           setLoading(false);
-        },
-        (err) => {
-          console.error('Error listening to bookings (coach):', err);
-          setLoading(false);
+        } catch (err) {
+          console.error('Error loading bookings (coach):', err);
+          if (active) setLoading(false);
         }
-      );
-
-    } else {
-      // 3. Member: realtime listener untuk sesi latihan member
-      const memberNameNorm = (userProfile.displayName || '').trim().toLowerCase();
-      const memberEmail = (userProfile.email || '').trim().toLowerCase();
-      const bookingsQuery = query(collection(db, 'bookings'));
-
-      unsubBookings = onSnapshot(
-        bookingsQuery,
-        (snap) => {
-          const allBookings = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          const myMemberBookings = allBookings.filter((b) => {
-            if (b.userId && (b.userId === uid || b.userId === userProfile.uid)) return true;
-            if (memberEmail && b.userEmail && b.userEmail.trim().toLowerCase() === memberEmail) return true;
-            if (memberNameNorm && b.userName && b.userName.trim().toLowerCase() === memberNameNorm) return true;
-            return false;
-          });
+      } else {
+        try {
+          const myMemberBookings = await getMyBookings(uid);
+          if (!active) return;
 
           const todayBookings = myMemberBookings.filter(
             (b) => b.date === today && b.status !== BOOKING_STATUS.CANCELLED
           );
 
-          // Urutkan tanggal dan jam terbaru
           const sorted = [...myMemberBookings].sort((a, b) => {
             const dateDiff = (b.date || '').localeCompare(a.date || '');
             if (dateDiff !== 0) return dateDiff;
@@ -271,17 +237,14 @@ const DashboardHome = () => {
           setRecentBookings(sorted.slice(0, 5));
           setRecentDues([]);
           setLoading(false);
-        },
-        (err) => {
-          console.error('Error listening to bookings (member):', err);
-          setLoading(false);
+        } catch (err) {
+          console.error('Error loading bookings (member):', err);
+          if (active) setLoading(false);
         }
-      );
 
-      // Cek paket aktif member yang hampir habis
-      const fetchMemberPackages = async () => {
         try {
           const myActivePkgs = await getMemberActivePackages(uid);
+          if (!active) return;
           const foundExpiring = myActivePkgs.find(
             (p) =>
               (p.sessionCount || 1) >= 10 &&
@@ -292,12 +255,15 @@ const DashboardHome = () => {
         } catch (e) {
           console.error('Error fetching member packages:', e);
         }
-      };
-      fetchMemberPackages();
-    }
+      }
+    };
+
+    loadDashboardData();
+    const intervalId = setInterval(loadDashboardData, 15000);
 
     return () => {
-      unsubBookings();
+      active = false;
+      clearInterval(intervalId);
     };
   }, [userProfile, isAdmin, isCoach]);
 

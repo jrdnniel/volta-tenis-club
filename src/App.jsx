@@ -13,6 +13,7 @@ import DashboardLayout from './components/layout/DashboardLayout'
 import LandingPage from './pages/public/LandingPage'
 import LoginPage from './pages/public/LoginPage'
 import RegisterPage from './pages/public/RegisterPage'
+import ForgotPasswordPage from './pages/public/ForgotPasswordPage'
 import AdminSetupPage from './pages/public/AdminSetupPage'
 import AdminInvitePage from './pages/public/AdminInvitePage'
 import CoachApplyPage from './pages/public/CoachApplyPage'
@@ -32,7 +33,6 @@ import CoachesPage from './pages/dashboard/CoachesPage'
 import MemberCoachesPage from './pages/dashboard/MemberCoachesPage'
 import AllBookingsPage from './pages/dashboard/AllBookingsPage'
 import InviteManagementPage from './pages/dashboard/InviteManagementPage'
-import CoachApplicationsPage from './pages/dashboard/CoachApplicationsPage'
 import PackagesPage from './pages/dashboard/PackagesPage'
 import RateCardPage from './pages/dashboard/RateCardPage'
 
@@ -62,11 +62,14 @@ function App() {
       <Route path="/" element={<SmoothPageTransition><LandingPage /></SmoothPageTransition>} />
       <Route path="/login" element={<SmoothPageTransition><LoginPage /></SmoothPageTransition>} />
       <Route path="/register" element={<SmoothPageTransition><RegisterPage /></SmoothPageTransition>} />
+      <Route path="/forgot-password" element={<SmoothPageTransition><ForgotPasswordPage /></SmoothPageTransition>} />
       <Route path="/admin-setup" element={<SmoothPageTransition><AdminSetupPage /></SmoothPageTransition>} />
 
-      {/* Admin Invite: Mendukung query (?token=xyz) maupun path parameter (/admin/invite/:token) */}
+      {/* Admin & Pelatih Invite Privat: Mendukung query (?token=xyz) maupun path parameter */}
       <Route path="/admin/invite" element={<SmoothPageTransition><AdminInvitePage /></SmoothPageTransition>} />
       <Route path="/admin/invite/:token" element={<SmoothPageTransition><AdminInvitePage /></SmoothPageTransition>} />
+      <Route path="/coach/invite" element={<SmoothPageTransition><AdminInvitePage /></SmoothPageTransition>} />
+      <Route path="/coach/invite/:token" element={<SmoothPageTransition><AdminInvitePage /></SmoothPageTransition>} />
 
       {/* Rekrutmen Coach: Mendukung diakses lewat /careers maupun /coach/apply */}
       <Route path="/careers" element={<SmoothPageTransition><CoachApplyPage /></SmoothPageTransition>} />
@@ -94,6 +97,7 @@ function App() {
         <Route path="booking" element={<BookingPage />} />
         <Route path="my-bookings" element={<MyBookingsPage />} />
         <Route path="my-dues" element={<MyDuesPage />} />
+        <Route path="saldo" element={<Navigate to="/dashboard" replace />} />
         <Route path="chat" element={<Navigate to="/dashboard" replace />} />
 
         {/* ---- ADMIN ONLY ---- */}
@@ -141,11 +145,7 @@ function App() {
         />
         <Route
           path="coach-applications"
-          element={
-            <RoleRoute allowedRoles={[ROLES.ADMIN]}>
-              <CoachApplicationsPage />
-            </RoleRoute>
-          }
+          element={<Navigate to="/dashboard" replace />}
         />
         <Route
           path="packages"

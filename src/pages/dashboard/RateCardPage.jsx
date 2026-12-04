@@ -548,7 +548,7 @@ const RateCardPage = () => {
                     <p>• Masa berlaku paket 10 sesi adalah 1 tahun.</p>
                     <p>• 1 lapangan basecamp berkapasitas maks. 2 sesi bersamaan.</p>
                     <p className="text-amber-200 font-medium pt-1 border-t border-white/10">
-                      Rain Policy: &lt;15 mnt reschedule free (tanpa potong kuota), 15&mdash;30 mnt hitung 1/2 sesi (opsi bayar 1/2 sesi agar kuota tetap utuh), &gt;30 mnt hitung full 1 sesi.
+                      Rain Policy: &lt;15 mnt reschedule free di web (kuota kembali otomatis), 15&mdash;30 mnt bayar 1/2 harga paket per hari via Admin (kuota tetap utuh), &gt;30&mdash;60 mnt paket (per hari) hangus.
                     </p>
                   </div>
                 </div>
@@ -724,25 +724,25 @@ const RateCardPage = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
             {/* Rule 1 */}
             <div className="bg-white p-3.5 rounded-lg border border-stone-200 space-y-1">
-              <span className="font-semibold text-slate-900 block">1. Latihan &lt; 15 Menit</span>
+              <span className="font-semibold text-slate-900 block">1. Hujan &lt; 15 Menit</span>
               <p className="text-slate-600 text-xs leading-relaxed">
-                Jika latihan belum mencapai 15 menit lalu hujan turun, murid <strong>dapat melakukan reschedule secara FREE</strong> tanpa pengurangan kuota sesi.
+                Coach melapor &amp; Admin verifikasi di web. Sistem <strong>otomatis mengembalikan kuota sesi hari itu</strong> sehingga murid dapat membuat jadwal ulang secara free di web.
               </p>
             </div>
 
             {/* Rule 2 */}
             <div className="bg-white p-3.5 rounded-lg border border-stone-200 space-y-1">
-              <span className="font-semibold text-slate-900 block">2. Latihan 15 &mdash; 30 Menit</span>
+              <span className="font-semibold text-slate-900 block">2. Hujan 15 &mdash; 30 Menit</span>
               <p className="text-slate-600 text-xs leading-relaxed">
-                Dihitung 1/2 sesi. Member dapat <strong>membayar 1/2 dari harga 1 sesi</strong> agar kuota paket 10 sesi tetap utuh tidak menjadi 9,5 sesi.
+                Member <strong>membayar setengah (1/2) harga paket per hari secara manual melalui Admin</strong>; setelah verifikasi Admin, kuota sesi paket dikembalikan utuh.
               </p>
             </div>
 
             {/* Rule 3 */}
             <div className="bg-white p-3.5 rounded-lg border border-stone-200 space-y-1">
-              <span className="font-semibold text-slate-900 block">3. Latihan &gt; 30 Menit</span>
+              <span className="font-semibold text-slate-900 block">3. Hujan &gt; 30 &mdash; 60 Menit</span>
               <p className="text-slate-600 text-xs leading-relaxed">
-                Jika latihan sudah berlangsung 30 menit ke atas lalu hujan turun, sesi <strong>dihitung penuh 1 sesi</strong> dan kuota berkurang 1.
+                Setelah laporan Coach diverifikasi Admin, <strong>paket (per hari) otomatis terpakai penuh / hangus</strong> dari sistem.
               </p>
             </div>
           </div>

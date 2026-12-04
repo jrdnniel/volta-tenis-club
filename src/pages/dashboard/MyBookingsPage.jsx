@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { getMyBookings, cancelBooking } from '../../services/bookingService';
+import { getMyBookings, cancelBooking, memberConfirmBooking } from '../../services/bookingService';
 import { getMemberActivePackages } from '../../services/memberPackageService';
 import BookingCard from '../../components/booking/BookingCard';
 import Spinner from '../../components/common/Spinner';
@@ -24,6 +24,12 @@ const MyBookingsPage = () => {
   const [activePackages, setActivePackages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [cancellingId, setCancellingId] = useState(null);
+  const [confirmingId, setConfirmingId] = useState(null);
+  const [viewMode, setViewMode] = useState('list'); // 'list' | 'calendar'
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
   const [filter, setFilter] = useState('all'); // 'all' | 'confirmed' | 'completed' | 'cancelled'
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
@@ -55,19 +61,34 @@ const MyBookingsPage = () => {
   }, [userProfile]);
 
   const handleCancel = async (bookingId) => {
-    if (!window.confirm('Apakah Anda yakin ingin membatalkan booking ini?')) return;
+    if (!window.confirm('Apakah Anda yakin ingin membatalkan booking ini? Pembatalan mandiri hanya berlaku maksimal H-24 jam sebelum sesi dimulai.')) return;
 
     setCancellingId(bookingId);
     setError('');
     try {
       await cancelBooking(bookingId);
-      setSuccess('Booking berhasil dibatalkan.');
+      setSuccess('Booking berhasil dibatalkan dan kuota sesi telah dikembalikan ke paket aktif.');
       await fetchBookings();
       setTimeout(() => setSuccess(''), 4000);
     } catch (err) {
-      setError('Gagal membatalkan booking. Silakan coba lagi.');
+      setError(err?.message || 'Gagal membatalkan booking. Silakan coba lagi.');
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const handleMemberConfirm = async (bookingId) => {
+    setConfirmingId(bookingId);
+    setError('');
+    try {
+      await memberConfirmBooking(bookingId);
+      setSuccess('Terima kasih! Konfirmasi berakhirnya sesi latihan berhasil dicatat.');
+      await fetchBookings();
+      setTimeout(() => setSuccess(''), 4000);
+    } catch (err) {
+      setError(err?.message || 'Gagal mengonfirmasi sesi berakhir.');
+    } finally {
+      setConfirmingId(null);
     }
   };
 
@@ -153,6 +174,27 @@ const MyBookingsPage = () => {
           <p className="text-sm text-slate-500 mt-1 max-w-xl">
             Pantau jadwal aktif, status penugasan lapangan, dan riwayat sesi latihan Anda bersama tim pelatih berlisensi.
           </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1 self-start">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              viewMode === 'list' ? 'bg-emerald-800 text-white' : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            Tampilan Daftar
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('calendar')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              viewMode === 'calendar' ? 'bg-emerald-800 text-white' : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            Kalender Bulanan
+          </button>
         </div>
       </div>
 
@@ -259,6 +301,84 @@ const MyBookingsPage = () => {
         </div>
       )}
 
+      {/* Kalender Bulanan */}
+      {viewMode === 'calendar' && (() => {
+        const year = calendarMonth.getFullYear();
+        const month = calendarMonth.getMonth();
+        const firstDay = new Date(year, month, 1).getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const bookingsByDate = bookings.reduce((acc, b) => {
+          if (!acc[b.date]) acc[b.date] = [];
+          acc[b.date].push(b);
+          return acc;
+        }, {});
+        const cells = Array.from({ length: firstDay }, () => null).concat(
+          Array.from({ length: daysInMonth }, (_, i) => i + 1)
+        );
+        return (
+          <div className="bg-white rounded-xl border border-stone-200/90 p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setCalendarMonth(new Date(year, month - 1, 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-50"
+              >
+                &larr; Bulan Lalu
+              </button>
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                {calendarMonth.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCalendarMonth(new Date(year, month + 1, 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-50"
+              >
+                Bulan Depan &rarr;
+              </button>
+            </div>
+            <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-slate-400">
+              {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((d) => (
+                <div key={d} className="py-1">{d}</div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {cells.map((day, idx) => {
+                if (!day) return <div key={`empty-${idx}`} className="h-20 rounded-lg bg-slate-50/40" />;
+                const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                const dayBookings = bookingsByDate[dateStr] || [];
+                return (
+                  <div
+                    key={dateStr}
+                    className={`min-h-[84px] p-1.5 rounded-lg border text-left ${
+                      dayBookings.length > 0 ? 'bg-emerald-50/50 border-emerald-200' : 'bg-white border-slate-100'
+                    }`}
+                  >
+                    <span className="text-xs font-bold text-slate-700 block mb-1">{day}</span>
+                    <div className="space-y-1">
+                      {dayBookings.map((b) => (
+                        <div
+                          key={b.id}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold truncate ${
+                            b.status === BOOKING_STATUS.CANCELLED
+                              ? 'bg-red-100 text-red-700 line-through'
+                              : b.status === BOOKING_STATUS.COMPLETED
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-900'
+                          }`}
+                          title={`${b.startTime} - ${b.coachName || 'Coach'} (${b.courtName || 'Basecamp'})`}
+                        >
+                          {b.startTime} {b.coachName || 'Sesi'}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Booking List */}
       {filteredBookings.length === 0 ? (
         <div className="bg-white rounded-xl border border-stone-200/90 p-10 sm:p-14 text-center shadow-xs">
@@ -290,7 +410,9 @@ const MyBookingsPage = () => {
               key={booking.id}
               booking={booking}
               onCancel={handleCancel}
+              onMemberConfirm={handleMemberConfirm}
               cancelLoading={cancellingId === booking.id}
+              confirmLoading={confirmingId === booking.id}
             />
           ))}
         </div>

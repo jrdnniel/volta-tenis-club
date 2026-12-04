@@ -1,18 +1,9 @@
 import { useState, useEffect } from 'react';
-import {
-  collection,
-  getDocs,
-  query,
-  where,
-  doc,
-  updateDoc,
-  serverTimestamp,
-  onSnapshot,
-} from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
-import { db } from '../../config/firebase';
-import { ROLES, BOOKING_STATUS } from '../../utils/constants';
-import { toggleUserActive } from '../../services/memberService';
+import { BOOKING_STATUS, DAYS_OF_WEEK } from '../../utils/constants';
+import { getAllCoaches, toggleUserActive, updateUserProfile } from '../../services/memberService';
+import { getAllBookings } from '../../services/bookingService';
+import { getCoachSchedule } from '../../services/coachService';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
@@ -88,18 +79,13 @@ const CoachesPage = () => {
   // Modal Kontrol Jadwal Sesi Pelatih
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [selectedCoachForSchedule, setSelectedCoachForSchedule] = useState(null);
+  const [coachAvailabilitySlots, setCoachAvailabilitySlots] = useState([]);
   const [scheduleFilter, setScheduleFilter] = useState('upcoming'); // 'upcoming' | 'today' | 'completed' | 'all'
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      // Ambil semua coach
-      const coachQuery = query(
-        collection(db, 'users'),
-        where('role', '==', ROLES.COACH)
-      );
-      const coachSnap = await getDocs(coachQuery);
-      const coachData = coachSnap.docs.map((doc) => ({ uid: doc.id, ...doc.data() }));
+      const coachData = await getAllCoaches(true);
       setCoaches(coachData);
     } catch (err) {
       console.error('Error fetching data:', err);
@@ -112,22 +98,27 @@ const CoachesPage = () => {
   useEffect(() => {
     fetchData();
 
-    // Listener realtime untuk seluruh pesanan sesi latihan
-    const bookingsQuery = query(collection(db, 'bookings'));
-    const unsub = onSnapshot(
-      bookingsQuery,
-      (snapshot) => {
-        const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-        setAllBookings(docs);
-        setLoadingBookings(false);
-      },
-      (err) => {
-        console.error('Error listening to bookings:', err);
-        setLoadingBookings(false);
+    let active = true;
+    const fetchBookings = async () => {
+      try {
+        const docs = await getAllBookings();
+        if (active) {
+          setAllBookings(docs);
+          setLoadingBookings(false);
+        }
+      } catch (err) {
+        console.error('Error fetching bookings:', err);
+        if (active) setLoadingBookings(false);
       }
-    );
+    };
 
-    return () => unsub();
+    fetchBookings();
+    const intervalId = setInterval(fetchBookings, 15000);
+
+    return () => {
+      active = false;
+      clearInterval(intervalId);
+    };
   }, []);
 
   const handleToggleActive = async (coach) => {
@@ -160,13 +151,11 @@ const CoachesPage = () => {
 
     setSavingRate(true);
     try {
-      const coachRef = doc(db, 'users', selectedCoachForRate.uid);
-      await updateDoc(coachRef, {
+      await updateUserProfile(selectedCoachForRate.uid, {
         hourlyRate: Number(rateForm.hourlyRate) || 0,
         specialty: rateForm.specialty.trim(),
         bio: rateForm.bio.trim(),
         experienceYears: rateForm.experienceYears.trim(),
-        updatedAt: serverTimestamp(),
       });
 
       setSuccess(`Tarif dan profil pelatih ${selectedCoachForRate.displayName} berhasil diperbarui!`);
@@ -211,7 +200,14 @@ const CoachesPage = () => {
   const handleOpenScheduleModal = (coach) => {
     setSelectedCoachForSchedule(coach);
     setScheduleFilter('upcoming');
+    setCoachAvailabilitySlots([]);
     setScheduleModalOpen(true);
+    const cid = coach?.uid || coach?.id;
+    if (cid) {
+      getCoachSchedule(cid)
+        .then((rows) => setCoachAvailabilitySlots(Array.isArray(rows) ? rows.filter((s) => s.isAvailable) : []))
+        .catch(() => setCoachAvailabilitySlots([]));
+    }
   };
 
   // Derived state untuk modal jadwal pelatih yang dipilih
@@ -828,6 +824,29 @@ const CoachesPage = () => {
               })}
             </div>
           )}
+
+          {/* Jadwal Ketersediaan Mingguan Pelatih (coach_schedules) */}
+          <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+            <p className="text-xs font-bold text-emerald-950">
+              Slot Ketersediaan Mingguan Aktif ({coachAvailabilitySlots.length} slot)
+            </p>
+            {coachAvailabilitySlots.length === 0 ? (
+              <p className="text-[11px] text-slate-600">
+                Pelatih belum menambahkan pembatasan jam mingguan khusus (tersedia mengikuti jam operasional basecamp).
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {coachAvailabilitySlots.map((slot) => (
+                  <span
+                    key={slot.id}
+                    className="px-2 py-0.5 rounded-md bg-white border border-emerald-300 text-[11px] font-semibold text-emerald-900"
+                  >
+                    {DAYS_OF_WEEK[Number(slot.dayOfWeek)] || `Hari ${slot.dayOfWeek}`}: {slot.startTime}-{slot.endTime}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Modal Footer */}
           <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">

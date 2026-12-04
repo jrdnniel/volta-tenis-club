@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { getUserDues } from '../../services/duesService';
+import { getUserDues, reuploadDuesProof } from '../../services/duesService';
+import { uploadPaymentProof, reuploadPackageProof } from '../../services/memberPackageService';
+import { resolveAssetUrl } from '../../config/api';
 import Spinner from '../../components/common/Spinner';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
 import { DUES_STATUS } from '../../utils/constants';
@@ -334,12 +336,16 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
                       {isLunas ? (
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
                           <HiCheckCircle className="w-4 h-4 text-emerald-700" />
-                          <span>LUNAS</span>
+                          <span>PEMBAYARAN BERHASIL (LUNAS)</span>
+                        </span>
+                      ) : item.paymentStatus === 'rejected' ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-red-50 text-red-700 border border-red-200">
+                          <span>TIDAK VALID • SILAKAN UNGGAH ULANG BUKTI</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-50 text-amber-900 border border-amber-300">
                           <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                          <span>BELUM LUNAS • MENUNGGU KONFIRMASI ADMIN</span>
+                          <span>MENUNGGU VERIFIKASI ADMIN</span>
                         </span>
                       )}
 
@@ -399,10 +405,26 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
                           <span>Dikonfirmasi: {formatDateTime(item.paidAtDate)}</span>
                         </div>
                       )}
+
+                      {item.proofUrl && (
+                        <a
+                          href={resolveAssetUrl(item.proofUrl)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-sky-700 underline font-semibold"
+                        >
+                          Lihat Bukti Terunggah
+                        </a>
+                      )}
                     </div>
+                    {item.paymentStatus === 'rejected' && item.rejectReason && (
+                      <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                        <strong>Alasan Penolakan Admin:</strong> {item.rejectReason}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Bagian Nominal & Tombol Aksi Kanan (HILANGKAN TOMBOL NO.REK) */}
+                  {/* Bagian Nominal & Tombol Aksi Kanan */}
                   <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-3 pt-3 lg:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
                     <div className="text-left sm:text-right">
                       <span className="text-[11px] font-medium text-slate-400 block">
@@ -423,15 +445,40 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
                           <span>Jadwalkan Sesi Latihan</span>
                         </Link>
                       ) : (
-                        /* HANYA TOMBOL WHATSAPP (Tombol No. Rekening telah dihilangkan) */
-                        <button
-                          onClick={() => handleChatAdminWA(item)}
-                          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs hover:shadow transition-all cursor-pointer w-full sm:w-auto"
-                          title="Buka WhatsApp untuk kirim bukti bayar ke Admin"
-                        >
-                          <HiChatBubbleLeftRight className="w-4 h-4 text-emerald-300" />
-                          <span>Kirim Bukti via WhatsApp</span>
-                        </button>
+                        <div className="flex flex-col sm:items-end gap-2 w-full sm:w-auto">
+                          <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer">
+                            <span>{item.proofUrl ? 'Unggah Ulang Bukti Transfer' : 'Unggah Bukti Transfer'}</span>
+                            <input
+                              type="file"
+                              accept=".jpg,.jpeg,.png,.webp,.pdf"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                try {
+                                  const res = await uploadPaymentProof(file);
+                                  if (item.duesDocId) {
+                                    await reuploadDuesProof(item.duesDocId, { proofUrl: res.proofUrl });
+                                  } else if (item.packageDocId) {
+                                    await reuploadPackageProof(item.packageDocId, { proofUrl: res.proofUrl });
+                                  }
+                                  const refreshed = await getUserDues(userProfile.uid);
+                                  setDuesList(refreshed);
+                                } catch (err) {
+                                  alert(err?.message || 'Gagal mengunggah bukti transfer.');
+                                }
+                              }}
+                            />
+                          </label>
+                          <button
+                            onClick={() => handleChatAdminWA(item)}
+                            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-xl text-xs font-bold shadow-xs hover:shadow transition-all cursor-pointer w-full sm:w-auto"
+                            title="Buka WhatsApp untuk kirim bukti bayar ke Admin"
+                          >
+                            <HiChatBubbleLeftRight className="w-4 h-4 text-emerald-300" />
+                            <span>Kirim Bukti via WhatsApp</span>
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>

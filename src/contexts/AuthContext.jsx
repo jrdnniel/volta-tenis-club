@@ -1,15 +1,5 @@
-import { createContext, useContext, useState, useEffect } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut,
-  GoogleAuthProvider,
-  signInWithPopup,
-  updateProfile,
-} from 'firebase/auth';
-import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { auth, db } from '../config/firebase';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { apiRequest, getAuthToken, setAuthToken } from '../config/api';
 import { ROLES } from '../utils/constants';
 
 const AuthContext = createContext(null);
@@ -27,196 +17,166 @@ export const AuthProvider = ({ children }) => {
   const [userProfile, setUserProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Fetch user profile from Firestore
-  const fetchUserProfile = async (uid) => {
-    try {
-      const userDoc = await getDoc(doc(db, 'users', uid));
-      if (userDoc.exists()) {
-        const profile = { uid, ...userDoc.data() };
-        setUserProfile(profile);
-        return profile;
-      }
+  const applyAuthenticatedUser = useCallback((user, token = null) => {
+    if (token) {
+      setAuthToken(token);
+    }
+    if (user) {
+      setCurrentUser(user);
+      setUserProfile(user);
+    } else {
+      setCurrentUser(null);
+      setUserProfile(null);
+    }
+    return user;
+  }, []);
+
+  const fetchUserProfile = useCallback(async () => {
+    const token = getAuthToken();
+    if (!token) {
+      applyAuthenticatedUser(null);
       return null;
+    }
+    try {
+      const data = await apiRequest('/api/auth/me');
+      return applyAuthenticatedUser(data.user);
     } catch (error) {
       console.error('Error fetching user profile:', error);
+      if (error.status === 401 || error.status === 403) {
+        setAuthToken(null);
+        applyAuthenticatedUser(null);
+      }
       return null;
     }
-  };
+  }, [applyAuthenticatedUser]);
 
-  // Register with email/password (supports both positional args and object payload)
+  // Register dengan email/password (mendukung argumen posisional maupun object payload)
   const register = async (emailOrData, passwordArg, displayNameArg, phoneArg) => {
-    let email, password, displayName, phone, role;
+    let payload;
     if (typeof emailOrData === 'object' && emailOrData !== null) {
-      email = emailOrData.email;
-      password = emailOrData.password;
-      displayName = emailOrData.name || emailOrData.displayName || '';
-      phone = emailOrData.phone || '';
-      role = emailOrData.role || ROLES.MEMBER;
+      payload = {
+        email: emailOrData.email,
+        password: emailOrData.password,
+        displayName: emailOrData.name || emailOrData.displayName || '',
+        phone: emailOrData.phone || '',
+        inviteToken: emailOrData.inviteToken || undefined,
+      };
     } else {
-      email = emailOrData;
-      password = passwordArg;
-      displayName = displayNameArg || '';
-      phone = phoneArg || '';
-      role = ROLES.MEMBER;
+      payload = {
+        email: emailOrData,
+        password: passwordArg,
+        displayName: displayNameArg || '',
+        phone: phoneArg || '',
+      };
     }
 
-    const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    const user = userCredential.user;
-
-    if (displayName) {
-      await updateProfile(user, { displayName });
-    }
-
-    // Create user document in Firestore
-    await setDoc(doc(db, 'users', user.uid), {
-      email,
-      displayName,
-      phone: phone || '',
-      address: '',
-      photoURL: '',
-      role: role || ROLES.MEMBER,
-      joinDate: serverTimestamp(),
-      isActive: true,
-      membershipType: role === ROLES.ADMIN ? 'admin' : (role === ROLES.COACH ? 'coach' : 'basic'),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+    const data = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
 
-    await fetchUserProfile(user.uid);
-    return user;
+    return applyAuthenticatedUser(data.user, data.token);
   };
 
-  // Login with email/password
-  const login = async (email, password) => {
-    const userCredential = await signInWithEmailAndPassword(auth, email, password);
-    await fetchUserProfile(userCredential.user.uid);
-    return userCredential.user;
+  // Request OTP 6 digit sebelum registrasi akun member
+  const requestRegisterOtp = async (payload) => {
+    return await apiRequest('/api/auth/register/request-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   };
 
-  // Login with Google
-  const loginWithGoogle = async () => {
-    const provider = new GoogleAuthProvider();
-    const result = await signInWithPopup(auth, provider);
-    const user = result.user;
+  // Verifikasi OTP 6 digit registrasi & aktifkan sesi login
+  const verifyRegisterOtp = async ({ otpId, target, email, phone, channel, otpCode }) => {
+    const data = await apiRequest('/api/auth/register/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({ otpId, target, email, phone, channel, otpCode }),
+    });
+    return applyAuthenticatedUser(data.user, data.token);
+  };
 
-    // Check if user profile exists, if not create one
-    const existingProfile = await fetchUserProfile(user.uid);
-    if (!existingProfile) {
-      await setDoc(doc(db, 'users', user.uid), {
-        email: user.email,
-        displayName: user.displayName || '',
-        phone: user.phoneNumber || '',
-        address: '',
-        photoURL: user.photoURL || '',
-        role: ROLES.MEMBER,
-        joinDate: serverTimestamp(),
-        isActive: true,
-        membershipType: 'basic',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      await fetchUserProfile(user.uid);
-    }
+  // Request OTP Lupa Kata Sandi (Email / WhatsApp)
+  const requestForgotPasswordOtp = async ({ identifier, channel }) => {
+    return await apiRequest('/api/auth/forgot-password/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({ identifier, channel }),
+    });
+  };
 
-    return user;
+  // Reset Kata Sandi dengan OTP 6 digit
+  const resetForgotPassword = async ({ otpId, target, identifier, otpCode, newPassword, confirmPassword }) => {
+    return await apiRequest('/api/auth/forgot-password/reset', {
+      method: 'POST',
+      body: JSON.stringify({ otpId, target, identifier, otpCode, newPassword, confirmPassword }),
+    });
+  };
+
+  // Setup Admin pertama kali
+  const setupFirstAdmin = async (adminData) => {
+    const data = await apiRequest('/api/auth/admin-setup', {
+      method: 'POST',
+      body: JSON.stringify(adminData),
+    });
+    return applyAuthenticatedUser(data.user, data.token);
+  };
+
+  // Login dengan email atau nomor HP + kata sandi
+  const login = async (identifier, password) => {
+    const data = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier, email: identifier, password }),
+    });
+    return applyAuthenticatedUser(data.user, data.token);
   };
 
   // Logout
   const logout = async () => {
-    await signOut(auth);
-    setCurrentUser(null);
-    setUserProfile(null);
+    setAuthToken(null);
+    applyAuthenticatedUser(null);
   };
 
-  // Update foto profil (tersimpan di Firestore & Auth)
+  // Update foto profil
   const updateProfilePhoto = async (photoUrl) => {
-    const uid = currentUser?.uid || userProfile?.uid;
-    if (!uid) throw new Error('Pengguna belum login.');
-
-    // 1. Sinkronisasi ke profil Firebase Auth jika URL adalah HTTP(S) eksternal
-    // (Firebase Auth membatasi string photoURL max 2048 karakter, jadi data URL base64 tidak perlu dikirim ke Auth)
-    if (currentUser && photoUrl && photoUrl.startsWith('http')) {
-      try {
-        await updateProfile(currentUser, { photoURL: photoUrl });
-      } catch (authErr) {
-        console.warn('Peringatan saat sinkronisasi photoURL Firebase Auth:', authErr);
-      }
-    }
-
-    // 2. Simpan permanen ke dokumen Firestore users (menggunakan setDoc merge: true agar aman jika dokumen belum ada)
-    const userRef = doc(db, 'users', uid);
-    await setDoc(
-      userRef,
-      {
-        photoURL: photoUrl || '',
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
-
-    // 3. Update state lokal segera agar avatar di Navbar & Profile langsung ter-render
-    setUserProfile((prev) => ({
-      ...prev,
-      photoURL: photoUrl || '',
-    }));
-
-    // 4. Muat ulang profil terbaru dari database
-    return await fetchUserProfile(uid);
-  };
-
-  // Update informasi teks profil pengguna (nama, no. hp, spesialisasi, dll)
-  const updateProfileDetails = async (details) => {
-    const uid = currentUser?.uid || userProfile?.uid;
-    if (!uid) throw new Error('Pengguna belum login.');
-
-    if (currentUser && details.displayName && details.displayName !== currentUser.displayName) {
-      try {
-        await updateProfile(currentUser, { displayName: details.displayName });
-      } catch (authErr) {
-        console.warn('Peringatan saat sinkronisasi displayName Firebase Auth:', authErr);
-      }
-    }
-
-    const userRef = doc(db, 'users', uid);
-    await setDoc(
-      userRef,
-      {
-        ...details,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
-
-    setUserProfile((prev) => ({
-      ...prev,
-      ...details,
-    }));
-
-    return await fetchUserProfile(uid);
-  };
-
-  // Listen for auth state changes
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      if (user) {
-        await fetchUserProfile(user.uid);
-      } else {
-        setUserProfile(null);
-      }
-      setLoading(false);
+    const data = await apiRequest('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ photoURL: photoUrl || '' }),
     });
+    return applyAuthenticatedUser(data.user);
+  };
 
-    return unsubscribe;
-  }, []);
+  // Update informasi teks profil pengguna
+  const updateProfileDetails = async (details) => {
+    const data = await apiRequest('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(details),
+    });
+    return applyAuthenticatedUser(data.user);
+  };
+
+  // Cek sesi JWT saat aplikasi dimuat
+  useEffect(() => {
+    let mounted = true;
+    const initAuth = async () => {
+      await fetchUserProfile();
+      if (mounted) setLoading(false);
+    };
+    initAuth();
+    return () => {
+      mounted = false;
+    };
+  }, [fetchUserProfile]);
 
   const value = {
     currentUser,
     userProfile,
     loading,
     register,
+    requestRegisterOtp,
+    verifyRegisterOtp,
+    requestForgotPasswordOtp,
+    resetForgotPassword,
+    setupFirstAdmin,
     login,
-    loginWithGoogle,
     logout,
     fetchUserProfile,
     updateProfilePhoto,

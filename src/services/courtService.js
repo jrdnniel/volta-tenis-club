@@ -1,47 +1,5 @@
-import {
-  collection,
-  doc,
-  getDoc,
-  setDoc,
-  getDocs,
-  addDoc,
-  updateDoc,
-  query,
-  where,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../config/firebase';
+import { apiRequest } from '../config/api';
 import { DAYS_OF_WEEK } from '../utils/constants';
-
-const COLLECTION = 'courts';
-
-/**
- * 2 JENIS LAPANGAN RESMI DI VOLTA TENIS CLUB:
- *
- * 1. LAPANGAN BASECAMP (3 Lokasi Resmi Volta, Total 4 Lapangan):
- *    - 1. Kosek Polonia = Memiliki 2 lapangan (Court 1 & Court 2).
- *         Jadwal:
- *         * Senin, Rabu, Kamis: pukul 08.30–10.30 WIB
- *         * Senin–Minggu: pukul 17.00–21.00 WIB
- *         Kapasitas: 1 lapangan bisa dipakai oleh 2 coach berbeda dan 2 member berbeda bersamaan.
- *
- *    - 2. Indoor Karya = Memiliki 1 lapangan (Court 1 - Indoor Bebas Hujan).
- *         Jadwal:
- *         * Senin–Kamis: pukul 07.30–16.30 WIB
- *         * Jumat–Minggu Libur
- *         Kapasitas: 1 lapangan bisa dipakai oleh 2 coach berbeda dan 2 member berbeda bersamaan.
- *
- *    - 3. Emerald Garden = Memiliki 1 lapangan (Court 1).
- *         Jadwal:
- *         * Senin, Selasa, Jumat: pukul 07.30–10.30 WIB
- *         * Senin–Sabtu: pukul 19.00–22.00 WIB
- *         * Minggu Libur
- *         Kapasitas: 1 lapangan bisa dipakai oleh 2 coach berbeda dan 2 member berbeda bersamaan.
- *
- * 2. LAPANGAN OUT BASECAMP (Luar Basecamp Volta):
- *    - Member sendiri yang menentukan lapangan di luar basecamp yang disediakan Volta.
- *    - Member WAJIB menyertakan nama dan alamat / deskripsi lapangan yang diinginkan.
- */
 
 export const BASECAMP_SCHEDULE_CONFIG = {
   kosek: {
@@ -52,13 +10,13 @@ export const BASECAMP_SCHEDULE_CONFIG = {
       {
         daysText: 'Senin, Rabu, Kamis',
         timeText: '08.30 – 10.30 WIB',
-        days: [1, 3, 4], // 1=Senin, 3=Rabu, 4=Kamis
+        days: [1, 3, 4],
         slots: ['08:30', '09:30'],
       },
       {
         daysText: 'Senin – Minggu',
         timeText: '17.00 – 21.00 WIB',
-        days: [0, 1, 2, 3, 4, 5, 6], // Setiap hari
+        days: [0, 1, 2, 3, 4, 5, 6],
         slots: ['17:00', '18:00', '19:00', '20:00'],
       },
     ],
@@ -71,7 +29,7 @@ export const BASECAMP_SCHEDULE_CONFIG = {
       {
         daysText: 'Senin – Kamis',
         timeText: '07.30 – 16.30 WIB',
-        days: [1, 2, 3, 4], // 1=Senin, 2=Selasa, 3=Rabu, 4=Kamis
+        days: [1, 2, 3, 4],
         slots: ['07:30', '08:30', '09:30', '10:30', '11:30', '12:30', '13:30', '14:30', '15:30'],
       },
     ],
@@ -85,13 +43,13 @@ export const BASECAMP_SCHEDULE_CONFIG = {
       {
         daysText: 'Senin, Selasa, Jumat',
         timeText: '07.30 – 10.30 WIB',
-        days: [1, 2, 5], // 1=Senin, 2=Selasa, 5=Jumat
+        days: [1, 2, 5],
         slots: ['07:30', '08:30', '09:30'],
       },
       {
         daysText: 'Senin – Sabtu',
         timeText: '19.00 – 22.00 WIB',
-        days: [1, 2, 3, 4, 5, 6], // 1=Senin s/d 6=Sabtu
+        days: [1, 2, 3, 4, 5, 6],
         slots: ['19:00', '20:00', '21:00'],
       },
     ],
@@ -99,58 +57,34 @@ export const BASECAMP_SCHEDULE_CONFIG = {
   },
 };
 
-// In-memory cache agar pembacaan jadwal cepat & reaktif
 let cachedScheduleConfig = null;
 
-/**
- * Mengambil konfigurasi jadwal basecamp terbaru dari Firestore.
- * Jika belum ada data di Firestore, fallback ke konfigurasi default BASECAMP_SCHEDULE_CONFIG.
- */
 export const fetchBasecampScheduleConfig = async (forceRefresh = false) => {
   if (cachedScheduleConfig && !forceRefresh) {
     return cachedScheduleConfig;
   }
   try {
-    const docRef = doc(db, 'club_settings', 'basecamp_schedule');
-    const snap = await getDoc(docRef);
-    if (snap.exists() && snap.data()?.config) {
-      cachedScheduleConfig = snap.data().config;
+    const data = await apiRequest('/api/courts/basecamp-schedule');
+    if (data?.config) {
+      cachedScheduleConfig = data.config;
       return cachedScheduleConfig;
     }
   } catch (err) {
-    console.warn('Gagal membaca jadwal basecamp dari Firestore, memakai konfigurasi default:', err);
+    console.warn('Gagal membaca jadwal basecamp dari API, memakai konfigurasi default:', err);
   }
   cachedScheduleConfig = BASECAMP_SCHEDULE_CONFIG;
   return cachedScheduleConfig;
 };
 
-/**
- * Menyimpan konfigurasi jadwal basecamp ke Firestore oleh Admin.
- */
-export const saveBasecampScheduleConfig = async (newConfig, adminUid = null) => {
-  try {
-    const docRef = doc(db, 'club_settings', 'basecamp_schedule');
-    await setDoc(
-      docRef,
-      {
-        config: newConfig,
-        updatedAt: serverTimestamp(),
-        updatedBy: adminUid || 'admin',
-      },
-      { merge: true }
-    );
-    cachedScheduleConfig = newConfig;
-    return { success: true };
-  } catch (err) {
-    console.error('Error menyimpan jadwal basecamp:', err);
-    throw err;
-  }
+export const saveBasecampScheduleConfig = async (newConfig) => {
+  await apiRequest('/api/courts/basecamp-schedule', {
+    method: 'PUT',
+    body: JSON.stringify({ config: newConfig }),
+  });
+  cachedScheduleConfig = newConfig;
+  return { success: true };
 };
 
-/**
- * Helper untuk mengambil jadwal resmi dan slot jam yang aktif pada tanggal tertentu
- * untuk suatu lapangan / lokasi Basecamp Volta.
- */
 export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConfig = null) => {
   let locId = 'kosek';
   const idStr = String(courtOrLocationId || '').toLowerCase();
@@ -177,17 +111,16 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
     };
   }
 
-  // Parse tanggal lokal YYYY-MM-DD
   const dateParts = typeof date === 'string' ? date.split('-').map(Number) : null;
   const d = dateParts && dateParts.length === 3
     ? new Date(dateParts[0], dateParts[1] - 1, dateParts[2])
     : new Date(date);
 
-  const dayOfWeek = d.getDay(); // 0 = Minggu, 1 = Senin, dst.
+  const dayOfWeek = d.getDay();
   const dayName = DAYS_OF_WEEK[dayOfWeek] || '';
 
-  const matchingSchedules = (config.scheduleDescriptions || []).filter((s) =>
-    Array.isArray(s.days) && s.days.includes(dayOfWeek)
+  const matchingSchedules = (config.scheduleDescriptions || []).filter(
+    (s) => Array.isArray(s.days) && s.days.includes(dayOfWeek)
   );
 
   if (matchingSchedules.length === 0) {
@@ -204,7 +137,6 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
     };
   }
 
-  // Gabungkan slot dan urutkan secara kronologis
   const rawSlots = Array.from(new Set(matchingSchedules.flatMap((s) => s.slots || [])));
   rawSlots.sort();
 
@@ -247,7 +179,7 @@ export const VOLTA_BASECAMP_LOCATIONS = [
         environment: 'outdoor',
         isIndoor: false,
         surface: 'Hard Court',
-        maxConcurrentSessions: 2, // 2 coach berbeda & 2 member berbeda
+        maxConcurrentSessions: 2,
         description: 'Kosek Court 1 Outdoor (Kapasitas maks. 2 sesi latihan bersamaan)',
       },
       {
@@ -261,7 +193,7 @@ export const VOLTA_BASECAMP_LOCATIONS = [
         environment: 'outdoor',
         isIndoor: false,
         surface: 'Hard Court',
-        maxConcurrentSessions: 2, // 2 coach berbeda & 2 member berbeda
+        maxConcurrentSessions: 2,
         description: 'Kosek Court 2 Outdoor (Kapasitas maks. 2 sesi latihan bersamaan)',
       },
     ],
@@ -293,7 +225,7 @@ export const VOLTA_BASECAMP_LOCATIONS = [
         environment: 'outdoor',
         isIndoor: false,
         surface: 'Hard Court',
-        maxConcurrentSessions: 2, // 2 coach berbeda & 2 member berbeda
+        maxConcurrentSessions: 2,
         description: 'Emerald Court 1 Outdoor (Kapasitas maks. 2 sesi latihan bersamaan)',
       },
     ],
@@ -324,53 +256,36 @@ export const VOLTA_BASECAMP_LOCATIONS = [
         environment: 'indoor',
         isIndoor: true,
         surface: 'Hard Court (Indoor)',
-        maxConcurrentSessions: 2, // 2 coach berbeda & 2 member berbeda
+        maxConcurrentSessions: 2,
         description: 'Indoor Karya Court 1 Tertutup Bebas Cuaca (Kapasitas maks. 2 sesi bersamaan)',
       },
     ],
   },
 ];
 
-/**
- * KEBIJAKAN CUACA / HUJAN RESMI VOLTA TENIS CLUB (KHUSUS LAPANGAN OUTDOOR):
- * Lapangan Outdoor: Kosek (Court 1 & 2) dan Emerald (Court 1).
- * Lapangan Indoor: Karya (Court 1) - Bebas hujan & cuaca apapun aman.
- *
- * Ketentuan jika terjadi hujan saat latihan berlangsung di lapangan outdoor:
- * 1. Bermain < 15 menit lalu hujan turun:
- *    - Murid/member dapat reschedule secara free (gratis) dan memilih hari serta jam yang diinginkan.
- *    - Tidak ada pengurangan paket sesi latihan (kuota sesi tetap utuh).
- * 2. Bermain 15 - 30 menit lalu hujan turun:
- *    - Sesi latihan dihitung setengah dari sesi (1/2 sesi).
- *    - Admin Volta menyarankan member membayar 1/2 dari harga 1 sesi (misal 1 sesi 285k maka membayar 1/2 harga tersebut)
- *      agar kuota paket 10 sesi tidak berkurang (tetap utuh 10 sesi, bukan 9,5 sesi), karena Volta tidak menyediakan layanan 90 menit untuk mengganti sesi sebelumnya.
- * 3. Bermain > 30 menit (30 menit ke atas) lalu hujan turun:
- *    - Dihitung full 1 sesi latihan (latihan dianggap selesai penuh).
- *    - Kuota paket sesi latihan member akan berkurang 1 sesi (contoh: paket 10 sesi berkurang 1 menjadi 9 sesi).
- */
 export const OUTDOOR_RAIN_POLICY = {
   lessThan15Min: {
     duration: '< 15 Menit',
-    condition: 'Latihan berlangsung kurang dari 15 menit lalu turun hujan',
-    compensation: 'Reschedule Free (Tanpa Pengurangan Kuota Paket Sesi)',
-    detail: 'Murid dapat melakukan reschedule secara gratis (free) dan bebas memilih hari serta jam yang diinginkan tanpa pengurangan paket sesi latihan yang dipilih (kuota sesi tetap utuh).',
+    condition: 'Latihan berlangsung di bawah 15 menit lalu turun hujan',
+    compensation: 'Free Reschedule (Kuota Paket Dikembalikan Otomatis)',
+    detail: 'Coach melaporkan kejadian hujan di sistem dan Admin memverifikasinya. Sistem otomatis mengembalikan kuota sesi hari itu sehingga murid dapat menentukan dan membuat jadwal ulang secara gratis (free reschedule) di web.',
     badge: 'Reschedule Free (Kuota Utuh)',
     badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
   },
   between15And30Min: {
     duration: '15 - 30 Menit',
-    condition: 'Latihan berlangsung antara 15 hingga 30 menit lalu turun hujan',
-    compensation: 'Dihitung 1/2 Sesi (Saran Bayar 1/2 Harga Sesi agar Paket Tetap Utuh)',
-    detail: 'Sesi latihan menjadi setengah (1/2) sesi. Karena Volta tidak menyediakan layanan 90 menit untuk mengganti sesi sebelumnya, Admin Volta menyarankan member membayar 1/2 dari harga 1 sesi (contoh: jika 1 sesi 285k, bayar 1/2 harga tersebut ke Volta) agar paket 10 sesi tidak berkurang menjadi 9,5 sesi melainkan tetap utuh 10 sesi.',
-    badge: 'Hitung 1/2 Sesi (Opsi Bayar 1/2 Sesi)',
+    condition: 'Latihan berlangsung antara menit ke-15 hingga ke-30 lalu turun hujan',
+    compensation: 'Bayar 1/2 Harga Paket per Hari via Admin (Kuota Tetap Utuh)',
+    detail: 'Coach melaporkan hujan di menit 15–30 dan Admin memverifikasi secara manual. Member membayar setengah (1/2) iuran sesuai harga paket per hari langsung melalui Admin agar kuota sesi paket hari itu dikembalikan utuh.',
+    badge: 'Bayar 1/2 Harga via Admin',
     badgeColor: 'bg-amber-100 text-amber-900 border-amber-300',
   },
   moreThan30Min: {
-    duration: '> 30 Menit',
-    condition: 'Latihan berlangsung 30 menit ke atas lalu turun hujan',
-    compensation: 'Dihitung Full 1 Sesi (Paket Berkurang 1 Sesi)',
-    detail: 'Jika latihan berlangsung 30 menit lalu hujan turun, maka dihitung full 1 sesi. Kuota paket member akan berkurang 1 sesi (misal dari 10 sesi berkurang menjadi 9 sesi).',
-    badge: 'Dihitung Full 1 Sesi (Kuota Berkurang 1)',
+    duration: '> 30 - 60 Menit',
+    condition: 'Latihan berlangsung di atas 30 hingga 60 menit lalu turun hujan',
+    compensation: 'Paket (Per Hari) Otomatis Hangus',
+    detail: 'Jika hujan turun setelah latihan berjalan di atas 30 hingga 60 menit, setelah laporan Coach diverifikasi Admin maka kuota paket (per hari) yang dipakai otomatis hangus / terpakai penuh dari sistem.',
+    badge: 'Terpakai Penuh / Hangus',
     badgeColor: 'bg-slate-100 text-slate-700 border-slate-300',
   },
 };
@@ -381,21 +296,18 @@ export const getBasecampCourtById = (courtId) => {
   return ALL_BASECAMP_COURTS.find((c) => c.id === courtId) || null;
 };
 
-// Get all courts (menggabungkan basecamp resmi dan data custom jika ada)
-export const getAllCourts = async () => {
+export const getAllCourts = async (includeInactive = false) => {
   try {
-    const q = query(collection(db, COLLECTION), where('isActive', '==', true));
-    const snapshot = await getDocs(q);
-    const dbCourts = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    const qs = includeInactive ? '?all=true' : '';
+    const dbCourts = await apiRequest(`/api/courts${qs}`);
+    if (includeInactive) return dbCourts;
 
-    // Jika di DB belum ada atau berbeda, satukan dengan ALL_BASECAMP_COURTS
     const merged = [...ALL_BASECAMP_COURTS];
     dbCourts.forEach((dbC) => {
       if (!merged.some((m) => m.id === dbC.id || m.name === dbC.name)) {
         merged.push(dbC);
       }
     });
-
     return merged;
   } catch (error) {
     console.error('Error fetching courts, fallback to static basecamp courts:', error);
@@ -403,24 +315,24 @@ export const getAllCourts = async () => {
   }
 };
 
-// Add a new court (admin)
 export const addCourt = async (courtData) => {
-  const docRef = await addDoc(collection(db, COLLECTION), {
-    ...courtData,
-    isActive: true,
-    createdAt: serverTimestamp(),
+  const data = await apiRequest('/api/courts', {
+    method: 'POST',
+    body: JSON.stringify(courtData),
   });
-  return docRef.id;
+  return data.id;
 };
 
-// Update court details
 export const updateCourt = async (courtId, data) => {
-  const docRef = doc(db, COLLECTION, courtId);
-  await updateDoc(docRef, data);
+  await apiRequest(`/api/courts/${encodeURIComponent(courtId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
 };
 
-// Toggle court availability
 export const toggleCourtActive = async (courtId, isActive) => {
-  const docRef = doc(db, COLLECTION, courtId);
-  await updateDoc(docRef, { isActive });
+  await apiRequest(`/api/courts/${encodeURIComponent(courtId)}/active`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isActive }),
+  });
 };

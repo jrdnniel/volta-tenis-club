@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import useScrollReveal from '../../hooks/useScrollReveal';
 import VisualShowcase from '../../components/landing/VisualShowcase';
 import NewsSection from '../../components/landing/NewsSection';
+import { apiRequest } from '../../config/api';
 import {
   HiArrowRight,
   HiBars3,
@@ -15,6 +16,7 @@ const LandingPage = () => {
   const revealRef = useScrollReveal();
   const [mobileMenu, setMobileMenu] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [liveSchedule, setLiveSchedule] = useState(null);
 
   // State untuk Lightbox Rate Card Modal
   const [rateCardModal, setRateCardModal] = useState({
@@ -27,6 +29,23 @@ const LandingPage = () => {
     const onScroll = () => setScrolled(window.scrollY > 30);
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const fetchLandingData = async () => {
+      try {
+        const schedRes = await apiRequest('/api/courts/basecamp-schedule').catch(() => null);
+        if (!active) return;
+        if (schedRes?.config) setLiveSchedule(schedRes.config);
+      } catch {
+        // Fallback otomatis ke data statis jika backend offline
+      }
+    };
+    fetchLandingData();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleOpenRateCard = (imageSrc, title) => {
@@ -172,7 +191,7 @@ const LandingPage = () => {
       </nav>
 
       {/* HERO SECTION DENGAN BACKGROUND FOTO ATLETIS */}
-      <section className="relative pt-36 pb-32 sm:pt-44 sm:pb-40 px-4 sm:px-6 lg:px-8 text-center overflow-hidden min-h-[580px] lg:min-h-[640px] flex flex-col justify-center items-center">
+      <section className="relative pt-32 pb-20 sm:pt-36 sm:pb-24 px-4 sm:px-6 lg:px-8 text-center overflow-hidden min-h-[500px] lg:min-h-[550px] flex flex-col justify-center items-center">
         {/* Layer 0: Background Foto Atletis (Lebih Terang & Jelas) */}
         <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
           <img
@@ -192,13 +211,10 @@ const LandingPage = () => {
 
         {/* Layer 1: Konten Utama Hero */}
         <div className="relative z-10 max-w-5xl mx-auto w-full">
-          {/* Badge Pengumuman */}
-          <div className="reveal inline-flex items-center gap-2 bg-emerald-500/20 border border-emerald-400/40 backdrop-blur-md rounded-full px-4 py-1.5 mb-6 shadow-sm">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-emerald-100 text-xs font-semibold tracking-wide drop-shadow-sm">
-              Akademi & Pelatihan Tenis Resmi · Lapangan Diatur Manajemen
-            </span>
-          </div>
+          {/* Eyebrow Pengumuman */}
+          <span className="reveal inline-block text-emerald-300 text-xs font-semibold tracking-wider uppercase mb-4 drop-shadow-sm">
+            Akademi &amp; Pelatihan Tenis Resmi · Lapangan Diatur Manajemen
+          </span>
 
           {/* Headline Utama */}
           <h1 className="reveal delay-100 text-4xl sm:text-6xl lg:text-7xl font-bold text-white tracking-tight leading-[1.12] max-w-4xl mx-auto drop-shadow-[0_4px_16px_rgba(0,0,0,0.6)]">
@@ -217,16 +233,16 @@ const LandingPage = () => {
 
         {/* Gradasi Transisi Bawah Ultra-Smooth (Mulus ke #FAF9F5) */}
         <div
-          className="absolute inset-x-0 bottom-0 h-48 sm:h-64 pointer-events-none z-10"
+          className="absolute inset-x-0 -bottom-0.5 h-40 sm:h-52 pointer-events-none z-10"
           style={{
             background:
-              'linear-gradient(to top, #FAF9F5 0%, #FAF9F5 15%, rgba(250, 249, 245, 0.90) 35%, rgba(250, 249, 245, 0.60) 58%, rgba(250, 249, 245, 0.22) 80%, rgba(250, 249, 245, 0.05) 92%, transparent 100%)',
+              'linear-gradient(to top, #FAF9F5 0%, #FAF9F5 20%, rgba(250, 249, 245, 0.90) 42%, rgba(250, 249, 245, 0.60) 64%, rgba(250, 249, 245, 0.22) 82%, rgba(250, 249, 245, 0.05) 92%, transparent 100%)',
           }}
         />
       </section>
 
       {/* GALERI & SUASANA KLUB */}
-      <section id="galeri" className="scroll-mt-24">
+      <section id="galeri" className="relative z-20 bg-[#FAF9F5] scroll-mt-24">
         <VisualShowcase />
       </section>
 
@@ -378,7 +394,7 @@ const LandingPage = () => {
                   </div>
                   <div className="pt-3 text-xs text-[#F7B0B7] space-y-1 border-t border-white/10">
                     <p>• Bebas main di Basecamp atau Out Basecamp</p>
-                    <p>• Rain Policy: &lt;15 mnt reschedule free, 15&mdash;30 mnt 1/2 sesi, &gt;30 mnt full 1 sesi</p>
+                    <p>• Rain Policy: &lt;15 mnt reschedule free, 15&mdash;30 mnt bayar 1/2 via Admin, &gt;30&mdash;60 mnt paket hangus</p>
                   </div>
                 </div>
               </div>
@@ -613,18 +629,27 @@ const LandingPage = () => {
               </div>
 
               <div className="space-y-3 border-b border-stone-800 pb-6 mb-6">
-                {[
-                  { day: 'Senin - Jumat', time: '06:00 - 22:00 WIB' },
-                  { day: 'Sabtu & Akhir Pekan', time: '06:00 - 21:00 WIB' },
-                  { day: 'Minggu (Sparring & Sesi Pagi)', time: '06:00 - 18:00 WIB' },
-                ].map((row, i) => (
-                  <div key={i} className="flex items-center justify-between text-xs sm:text-sm">
-                    <span className="text-slate-300 font-medium">{row.day}</span>
-                    <span className="text-emerald-400 font-mono font-semibold bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
-                      {row.time}
-                    </span>
-                  </div>
-                ))}
+                {liveSchedule
+                  ? Object.values(liveSchedule).map((loc) => (
+                      <div key={loc.locationId || loc.name} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs sm:text-sm">
+                        <span className="text-slate-300 font-medium">{loc.name}</span>
+                        <span className="text-emerald-400 font-mono font-semibold bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
+                          {loc.scheduleBadge || 'Sesuai Jadwal Basecamp'}
+                        </span>
+                      </div>
+                    ))
+                  : [
+                      { day: 'Senin - Jumat', time: '06:00 - 22:00 WIB' },
+                      { day: 'Sabtu & Akhir Pekan', time: '06:00 - 21:00 WIB' },
+                      { day: 'Minggu (Sparring & Sesi Pagi)', time: '06:00 - 18:00 WIB' },
+                    ].map((row, i) => (
+                      <div key={i} className="flex items-center justify-between text-xs sm:text-sm">
+                        <span className="text-slate-300 font-medium">{row.day}</span>
+                        <span className="text-emerald-400 font-mono font-semibold bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
+                          {row.time}
+                        </span>
+                      </div>
+                    ))}
               </div>
 
               <div className="space-y-2.5">

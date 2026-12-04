@@ -3,7 +3,8 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   OFFICIAL_RATE_CARD_PACKAGES,
-  purchaseMemberPackage,
+  purchaseMemberPackageDetailed,
+  uploadPaymentProof,
   getMemberActivePackages,
   getMemberPendingPackages,
   usePackageSession,
@@ -11,6 +12,8 @@ import {
 } from '../../services/memberPackageService';
 import { getActivePackages } from '../../services/packageService';
 import { getAllCoaches } from '../../services/memberService';
+import { getCoachSchedule } from '../../services/coachService';
+import { resolveAssetUrl } from '../../config/api';
 import { createBooking, getBookingsByDate } from '../../services/bookingService';
 import {
   VOLTA_BASECAMP_LOCATIONS,
@@ -171,7 +174,7 @@ export const AUTO_ADMIN_COACH = {
 const BookingPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { userProfile, currentUser } = useAuth();
+  const { userProfile, currentUser, fetchUserProfile } = useAuth();
 
   const preselectedPackageId = searchParams.get('packageId');
   const preselectedCoachId = searchParams.get('coachId');
@@ -191,6 +194,10 @@ const BookingPage = () => {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedPackage, setSelectedPackage] = useState(null);
   const [selectedBank, setSelectedBank] = useState('BCA');
+  const [proofUrl, setProofUrl] = useState('');
+  const [proofFileName, setProofFileName] = useState('');
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [selectedCoachSchedules, setSelectedCoachSchedules] = useState([]);
   const [orderPaymentLoading, setOrderPaymentLoading] = useState(false);
   const [copiedVa, setCopiedVa] = useState(false);
   const [copiedAmount, setCopiedAmount] = useState(false);
@@ -461,7 +468,43 @@ const BookingPage = () => {
     fetchScheduleData();
   }, [bookingDate, viewMode]);
 
-  // Helper slot waktu
+  useEffect(() => {
+    const coachId = selectedCoachForSession?.id || selectedCoachForSession?.uid;
+    if (!coachId || coachId === 'auto_by_admin') {
+      setSelectedCoachSchedules([]);
+      return;
+    }
+    getCoachSchedule(coachId)
+      .then((rows) => setSelectedCoachSchedules(Array.isArray(rows) ? rows : []))
+      .catch(() => setSelectedCoachSchedules([]));
+  }, [selectedCoachForSession]);
+
+  // Helper slot waktu & jeda perjalanan
+  const toMinutes = (hhmm = '00:00') => {
+    const [h, m] = String(hhmm).split(':').map((n) => parseInt(n, 10) || 0);
+    return h * 60 + m;
+  };
+  const getMinutesGap = (s1, e1, s2, e2) => {
+    if (isTimeOverlap(s1, e1, s2, e2)) return 0;
+    const start1 = toMinutes(s1);
+    const end1 = toMinutes(e1);
+    const start2 = toMinutes(s2);
+    const end2 = toMinutes(e2);
+    if (end1 <= start2) return start2 - end1;
+    if (end2 <= start1) return start1 - end2;
+    return 0;
+  };
+  const resolveLocationKey = (courtTypeVal, courtIdVal, explicitLoc) => {
+    if (courtTypeVal === 'out_basecamp' || courtTypeVal === 'member_court' || courtIdVal === 'out_basecamp') {
+      return 'out_basecamp';
+    }
+    if (explicitLoc) return explicitLoc;
+    const cid = String(courtIdVal || '').toLowerCase();
+    if (cid.startsWith('kosek')) return 'kosek';
+    if (cid.startsWith('karya')) return 'karya';
+    if (cid.startsWith('emerald')) return 'emerald';
+    return cid || 'basecamp';
+  };
   const calculateEndTime = (start) => {
     if (!start) return '';
     const [h, m] = start.split(':').map(Number);
@@ -486,12 +529,32 @@ const BookingPage = () => {
     const coachIdToWatch =
       selectedCoachForSession?.id || selectedCoachForSession?.uid;
 
+    // 0. Aturan H-5 Jam Pemesanan Mandiri
+    const slotStartDate = new Date(`${bookingDate}T${slot}:00`);
+    if (!Number.isNaN(slotStartDate.getTime())) {
+      const hoursLeft = (slotStartDate.getTime() - Date.now()) / (3600 * 1000);
+      if (hoursLeft < 5) {
+        return {
+          available: false,
+          reason: 'Pemesanan jadwal latihan minimal H-5 jam sebelum sesi dimulai.',
+          badgeText: '< H-5 Jam',
+          courtSessionsCount: 0,
+          isShared: false,
+        };
+      }
+    }
+
     const currentCourtId =
       selectedCourtType === 'basecamp'
         ? selectedBasecampCourt?.id || 'kosek_1'
         : selectedCourtType === 'member_court'
           ? 'member_court'
           : 'out_basecamp';
+    const currentLocationKey = resolveLocationKey(
+      selectedCourtType,
+      currentCourtId,
+      selectedBasecampCourt?.locationId
+    );
     const resolvedCourtName =
       outBasecampName === 'Lainnya' ? customOutBasecampName.trim() : outBasecampName.trim();
     const currentCourtName =
@@ -499,12 +562,32 @@ const BookingPage = () => {
         ? selectedBasecampCourt?.name || 'Basecamp Volta'
         : resolvedCourtName || (selectedCourtType === 'member_court' ? 'Lapangan Pilihan Member' : 'Out Basecamp');
 
-    // 1. Cek bentrok pelatih (1 coach hanya bisa melatih 1 sesi pada jam yang sama)
-    // Jika pelatih ditentukan oleh admin ('auto_by_admin'), lewati pengecekan bentrok pelatih
+    const isJuniorBooking = (b) =>
+      `${b.packageId || ''} ${b.packageName || ''}`.toLowerCase().includes('junior');
+
+    // 1. Cek Ketersediaan Mingguan Pelatih & Bentrok Pelatih + Jeda 1 Jam Out Basecamp
     if (coachIdToWatch && coachIdToWatch !== 'auto_by_admin') {
+      if (selectedCoachSchedules.length > 0) {
+        const dayNum = new Date(`${bookingDate}T12:00:00`).getDay();
+        const isCoachOpen = selectedCoachSchedules.some(
+          (s) => Number(s.dayOfWeek) === dayNum && s.isAvailable && s.startTime <= slot && s.endTime >= endTime
+        );
+        if (!isCoachOpen) {
+          return {
+            available: false,
+            reason: `${selectedCoachForSession?.displayName || 'Pelatih'} sedang tidak membuka jadwal pada hari & jam ini.`,
+            badgeText: 'Coach Libur',
+            courtSessionsCount: 0,
+            isShared: false,
+          };
+        }
+      }
+
       const coachConflict = allBookingsOnDate.find((b) => {
         if (b.coachId !== coachIdToWatch) return false;
-        return isTimeOverlap(slot, endTime, b.startTime, b.endTime);
+        if (!isTimeOverlap(slot, endTime, b.startTime, b.endTime)) return false;
+        if (isJuniorGroupPackage && isJuniorBooking(b) && b.startTime === slot) return false;
+        return true;
       });
 
       if (coachConflict) {
@@ -517,41 +600,69 @@ const BookingPage = () => {
         };
       }
 
-      // 1b. Cek kontinuitas lapangan untuk sesi berurutan (Consecutive Sessions Court Continuity):
-      // Jika coach yang sama memiliki sesi tepat sebelum jam ini (misal 15.00-17.00 dan member pilih 17.00-18.00)
-      // atau tepat sesudah jam ini (17.00-18.00 dan coach ada sesi 18.00-19.00):
-      // Sesi BISA dipesan jika lapangannya SAMA.
-      // Jika member memilih lapangan yang BERBEDA, jam tersebut HARUS DIBUAT TIDAK BISA DIPESAN.
-      const adjacentSessionDifferentCourt = allBookingsOnDate.find((b) => {
+      const travelConflict = allBookingsOnDate.find((b) => {
         if (b.coachId !== coachIdToWatch) return false;
-        const isAdjacentBefore = b.endTime === slot;
-        const isAdjacentAfter = b.startTime === endTime;
-        if (!isAdjacentBefore && !isAdjacentAfter) return false;
+        if (isJuniorGroupPackage && isJuniorBooking(b) && b.startTime === slot) return false;
 
+        const gap = getMinutesGap(slot, endTime, b.startTime, b.endTime);
         const bCourtType = b.courtType || (b.courtId === 'out_basecamp' ? 'out_basecamp' : 'basecamp');
-        const isSameCourt =
-          selectedCourtType === 'basecamp' && bCourtType === 'basecamp'
-            ? b.courtId === currentCourtId
-            : (selectedCourtType === 'out_basecamp' || selectedCourtType === 'member_court') && (bCourtType === 'out_basecamp' || bCourtType === 'member_court')
-              ? (b.courtName || '').trim().toLowerCase() === currentCourtName.trim().toLowerCase()
-              : false;
+        const bLocKey = resolveLocationKey(bCourtType, b.courtId, b.courtLocationId);
 
-        return !isSameCourt;
+        const isSameOutVenue =
+          (selectedCourtType === 'out_basecamp' || selectedCourtType === 'member_court') &&
+          (bCourtType === 'out_basecamp' || bCourtType === 'member_court') &&
+          (b.courtName || '').trim().toLowerCase() === currentCourtName.trim().toLowerCase();
+
+        if (selectedCourtType === 'out_basecamp' || selectedCourtType === 'member_court' || bCourtType === 'out_basecamp' || bCourtType === 'member_court') {
+          return !isSameOutVenue && gap < 60;
+        }
+        if (bLocKey !== currentLocationKey && gap < 60) {
+          return true;
+        }
+        if (gap === 0 && b.courtId && currentCourtId && b.courtId !== currentCourtId) {
+          return true;
+        }
+        return false;
       });
 
-      if (adjacentSessionDifferentCourt) {
+      if (travelConflict) {
+        const bOut = travelConflict.courtType === 'out_basecamp' || selectedCourtType === 'out_basecamp';
         return {
           available: false,
-          reason: `Coach sedang melatih di ${adjacentSessionDifferentCourt.courtName || 'lapangan lain'} (${adjacentSessionDifferentCourt.startTime} - ${adjacentSessionDifferentCourt.endTime}). Untuk jam berurutan, sesi harus di lapangan yang sama.`,
-          badgeText: 'Beda Lapangan',
+          reason: bOut
+            ? `Dibutuhkan jeda perjalanan minimal 1 jam sebelum/sesudah sesi Out Basecamp (${travelConflict.startTime} - ${travelConflict.endTime}).`
+            : `Coach sedang melatih di ${travelConflict.courtName || 'lapangan lain'} (${travelConflict.startTime} - ${travelConflict.endTime}). Diperlukan jeda/kesesuaian lokasi.`,
+          badgeText: bOut ? 'Jeda 1 Jam' : 'Beda Lapangan',
           courtSessionsCount: 0,
           isShared: false,
         };
       }
     }
 
-    // 2. Jika memilih Lapangan Basecamp: Cek kapasitas lapangan
-    // 1 lapangan basecamp bisa menampung 2 coach berbeda & 2 member berbeda secara bersamaan
+    // 2a. Cek Kapasitas Junior Class Group (Maksimal 13 peserta per slot)
+    if (isJuniorGroupPackage) {
+      const juniorCount = allBookingsOnDate.filter(
+        (b) => isJuniorBooking(b) && b.startTime === slot
+      ).length;
+      if (juniorCount >= 13) {
+        return {
+          available: false,
+          reason: 'Kuota Kelas Junior Group penuh (13/13 peserta).',
+          badgeText: 'Penuh (13/13)',
+          courtSessionsCount: juniorCount,
+          isShared: false,
+        };
+      }
+      return {
+        available: true,
+        reason: `Kelas Junior Group (${juniorCount}/13 peserta terdaftar)`,
+        badgeText: `${juniorCount}/13 Peserta`,
+        courtSessionsCount: juniorCount,
+        isShared: juniorCount > 0,
+      };
+    }
+
+    // 2b. Cek Kapasitas Lapangan & Lokasi Basecamp (Kosek max 4, Karya max 2, Emerald max 2)
     if (selectedCourtType === 'basecamp' && selectedBasecampCourt?.id) {
       const courtBookings = allBookingsOnDate.filter((b) => {
         if (b.courtId !== selectedBasecampCourt.id) return false;
@@ -566,6 +677,24 @@ const BookingPage = () => {
           courtSessionsCount: 2,
           isShared: false,
         };
+      }
+
+      const locCaps = { kosek: 4, karya: 2, emerald: 2 };
+      const maxLocCap = locCaps[currentLocationKey];
+      if (maxLocCap) {
+        const locBookingsCount = allBookingsOnDate.filter((b) => {
+          const rLoc = resolveLocationKey(b.courtType, b.courtId, b.courtLocationId);
+          return rLoc === currentLocationKey && isTimeOverlap(slot, endTime, b.startTime, b.endTime);
+        }).length;
+        if (locBookingsCount >= maxLocCap) {
+          return {
+            available: false,
+            reason: `Kapasitas Lokasi Basecamp penuh (${maxLocCap}/${maxLocCap} sesi bersamaan).`,
+            badgeText: `Lokasi Penuh`,
+            courtSessionsCount: 2,
+            isShared: false,
+          };
+        }
       }
 
       if (courtBookings.length === 1) {
@@ -711,6 +840,17 @@ const BookingPage = () => {
       const userPhone = userProfile?.phoneNumber || userProfile?.phone || '';
 
       const currentVa = generateVaNumber(selectedBank, uid);
+      const pkgPrice = Number(selectedPackage.price || 0);
+
+      if (!proofUrl) {
+        const proceedWithoutFile = window.confirm(
+          'Anda belum mengunggah file bukti transfer di formulir ini. Tetap lanjutkan (Anda bisa mengirimkannya via WhatsApp Admin atau unggah ulang di menu Iuran Saya)?'
+        );
+        if (!proceedWithoutFile) {
+          setOrderPaymentLoading(false);
+          return;
+        }
+      }
 
       const orderPayload = {
         userId: uid || 'guest_user',
@@ -720,7 +860,7 @@ const BookingPage = () => {
         packageId: selectedPackage.id || 'package_default',
         packageName: selectedPackage.name || 'Paket Pelatihan',
         packageCategory: selectedPackage.category || 'general',
-        packagePrice: selectedPackage.price || 0,
+        packagePrice: pkgPrice,
         sessionCount: selectedPackage.sessionCount || 1,
         remainingSessions: selectedPackage.sessionCount || 1,
         duration: selectedPackage.duration || '60 Menit',
@@ -735,32 +875,24 @@ const BookingPage = () => {
         paymentMethod: 'va_bank',
         paymentBank: selectedBank,
         vaNumber: currentVa,
-        paidAmount: selectedPackage.price || 0,
+        paidAmount: pkgPrice,
+        proofUrl: proofUrl || '',
         paidAt: new Date().toISOString(),
       };
 
-      const newPackageDocId = await purchaseMemberPackage(orderPayload);
+      const orderRes = await purchaseMemberPackageDetailed(orderPayload);
+      const newPackageDocId = orderRes?.id;
 
-      // Notifikasi real-time untuk Admin (dibuat non-blocking)
-      try {
-        await createNotification({
-          title: 'Pemesanan Paket Latihan Baru',
-          message: `${userName} telah memesan ${selectedPackage.name}. Bukti pembayaran akan dikonfirmasi via WhatsApp Admin.`,
-          type: 'package_purchased',
-          targetRole: 'admin',
-          metadata: { link: '/dashboard/dues' },
-        });
-      } catch (notifyErr) {
-        console.warn('Notification non-blocking error:', notifyErr);
-      }
-
-      // Refresh data paket aktif member
+      // Refresh data paket aktif & pending member
       const [updatedActivePkgs, updatedPendingPkgs] = await Promise.all([
         getMemberActivePackages(uid),
         getMemberPendingPackages(uid),
       ]);
+      if (fetchUserProfile) await fetchUserProfile();
       setActivePackages(updatedActivePkgs);
       setPendingPackages(updatedPendingPkgs);
+      setProofUrl('');
+      setProofFileName('');
 
       // Tampilkan resi / bukti pengajuan pembayaran dan beralih ke mode pending
       setSuccessReceipt({
@@ -955,7 +1087,7 @@ const BookingPage = () => {
         rainPolicy:
           selectedCourtType === 'basecamp' && selectedBasecampCourt?.isIndoor
             ? 'Indoor (Bebas Hujan)'
-            : 'Outdoor: <15 mnt reschedule free (tanpa potong sesi), 15-30 mnt hitung 1/2 sesi (opsi bayar 1/2 sesi agar kuota tetap utuh), >30 mnt hitung full 1 sesi (kuota berkurang 1)',
+            : 'Outdoor: <15 mnt free reschedule di web (kuota kembali otomatis), 15-30 mnt bayar 1/2 harga paket per hari via Admin (kuota tetap utuh), >30-60 mnt kuota paket terpakai penuh (hangus)',
         outBasecampDescription: (isMemberCourt || selectedCourtType === 'out_basecamp') ? outBasecampDescription.trim() : '',
         courtStatus: 'assigned',
         paymentStatus: 'paid',
@@ -965,19 +1097,16 @@ const BookingPage = () => {
         paidAt: selectedActivePackage.paidAt || new Date().toISOString(),
       };
 
-      // Buat booking di koleksi 'bookings'
+      // Buat booking di MySQL (pengurangan 1 kuota sesi paket dilakukan atomik di backend)
       await createBooking(bookingData);
-
-      // Gunakan 1 kuota sesi dari paket aktif
-      await usePackageSession(selectedActivePackage.id);
 
       // Notifikasi real-time untuk Admin
       await createNotification({
         title: 'Jadwal Sesi Latihan Baru Terkonfirmasi',
         message: `${userName} telah menjadwalkan sesi latihan bersama Coach ${chosenCoachName} di ${courtNameChosen} (${selectedCourtType === 'basecamp' ? 'Basecamp Volta' : 'Out Basecamp'}) pada tanggal ${formatDate(bookingDate)} jam ${selectedSlot} - ${endTime}.`,
         type: 'booking_new',
-        role: 'admin',
-        link: '/dashboard/all-bookings',
+        targetRole: 'admin',
+        metadata: { link: '/dashboard/all-bookings' },
       });
 
       setScheduleSuccessMsg(
@@ -1442,12 +1571,12 @@ const BookingPage = () => {
                   </div>
                   <div>
                     <h4 className="text-xs sm:text-sm font-bold text-slate-900">
-                      Ketentuan Rain Policy Lapangan Outdoor & Garansi Kuota Sesi
+                      Ketentuan Rain Policy Lapangan Outdoor &amp; Verifikasi Manual Admin
                     </h4>
                     <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                      &bull; <strong>&lt;15 Menit Latihan:</strong> Murid dapat free reschedule tanpa pengurangan kuota paket.<br />
-                      &bull; <strong>15–30 Menit:</strong> Dihitung setengah sesi (Volta menyarankan bayar 1/2 sesi agar kuota 10 sesi tetap utuh 10 bukan 9,5).<br />
-                      &bull; <strong>&gt;30 Menit Latihan:</strong> Dihitung full 1 sesi (kuota paket berkurang 1).
+                      &bull; <strong>Hujan &lt; 15 Menit:</strong> Free reschedule di web &mdash; Coach lapor &amp; Admin verifikasi, sistem otomatis mengembalikan kuota sesi hari itu.<br />
+                      &bull; <strong>Hujan 15–30 Menit:</strong> Member membayar setengah (1/2) harga paket per hari secara manual melalui Admin, kuota sesi tetap utuh.<br />
+                      &bull; <strong>Hujan &gt; 30–60 Menit:</strong> Paket sesi per hari otomatis terpakai penuh / hangus oleh sistem.
                     </p>
                   </div>
                 </div>
@@ -1642,8 +1771,58 @@ const BookingPage = () => {
               </div>
             </div>
 
+            {/* Unggah Bukti Pembayaran Langsung */}
+            <div className="mt-5">
+              {/* Unggah Bukti Transfer (.jpg/.png/.pdf) */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <p className="text-xs font-bold text-slate-900">
+                  Unggah Bukti Transfer di Website (.JPG / .PNG / .PDF)
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Lampirkan tangkapan layar/struk transfer Anda agar Admin dapat memverifikasi pembayaran lebih cepat.
+                </p>
+                <input
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.pdf"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setUploadingProof(true);
+                    try {
+                      const res = await uploadPaymentProof(file);
+                      setProofUrl(res.proofUrl || '');
+                      setProofFileName(res.originalName || file.name);
+                    } catch (err) {
+                      alert(err?.message || 'Gagal mengunggah bukti pembayaran.');
+                    } finally {
+                      setUploadingProof(false);
+                    }
+                  }}
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-800 file:text-white hover:file:bg-emerald-900 cursor-pointer"
+                />
+                {uploadingProof && (
+                  <p className="text-xs text-emerald-700 font-semibold">Mengunggah file bukti...</p>
+                )}
+                {proofUrl && !uploadingProof && (
+                  <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs">
+                    <span className="font-semibold text-emerald-900 truncate">
+                      ✓ {proofFileName || 'Bukti terunggah'}
+                    </span>
+                    <a
+                      href={resolveAssetUrl(proofUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-emerald-800 underline font-bold shrink-0"
+                    >
+                      Lihat
+                    </a>
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* Callout Kirim Bukti Transfer ke WhatsApp Admin */}
-            <div className="mt-5 p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="mt-4 p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start sm:items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
                   <HiChatBubbleLeftRight className="w-4 h-4" />
@@ -2267,42 +2446,42 @@ const BookingPage = () => {
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-                      {/* Aturan 1: Main < 15 menit */}
+                      {/* Aturan 1: Hujan < 15 menit */}
                       <div className="bg-white/95 p-3.5 rounded-xl border border-emerald-200 space-y-1.5 shadow-2xs">
                         <div className="flex items-center justify-between">
-                          <span className="font-extrabold text-emerald-950 text-xs">1. Latihan &lt; 15 Menit</span>
+                          <span className="font-extrabold text-emerald-950 text-xs">1. Hujan &lt; 15 Menit</span>
                           <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full border border-emerald-300">
-                            Reschedule Free
+                            Free Reschedule
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-600 leading-relaxed">
-                          Jika saat latihan berlangsung belum mencapai 15 menit lalu turun hujan, murid <strong>dapat melakukan reschedule secara FREE</strong> dan bebas memilih hari serta jam yang diinginkan <strong>tanpa pengurangan paket sesi latihan</strong> (kuota paket tetap utuh).
+                          Jika saat latihan berlangsung di bawah 15 menit lalu turun hujan, Coach melapor dan Admin memverifikasi di sistem. <strong>Sistem otomatis mengembalikan kuota paket hari itu</strong> sehingga member dapat langsung menentukan dan membuat jadwal ulang (reschedule) secara free di web.
                         </p>
                       </div>
 
-                      {/* Aturan 2: Main 15 - 30 menit */}
+                      {/* Aturan 2: Hujan 15 - 30 menit */}
                       <div className="bg-white/95 p-3.5 rounded-xl border border-amber-200 space-y-1.5 shadow-2xs">
                         <div className="flex items-center justify-between">
-                          <span className="font-extrabold text-amber-950 text-xs">2. Latihan 15 - 30 Menit</span>
+                          <span className="font-extrabold text-amber-950 text-xs">2. Hujan 15 - 30 Menit</span>
                           <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300">
-                            Dihitung 1/2 Sesi
+                            Bayar 1/2 via Admin
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-600 leading-relaxed">
-                          Sesi latihan dihitung setengah (1/2) sesi. Karena Volta <strong>tidak menyediakan layanan 90 menit</strong> untuk mengganti sesi sebelumnya, Admin Volta menyarankan member <strong>membayar 1/2 dari harga 1 sesi</strong> (contoh: 1 sesi 285k maka bayar 1/2 = Rp 142.500) <strong>agar paket 10 sesi tidak berkurang menjadi 9,5 sesi</strong> (tetap utuh 10 sesi penuh).
+                          Coach melaporkan hujan di menit ke-15 sampai 30, lalu Admin memverifikasi manual. Member <strong>membayar setengah (1/2) iuran sesuai harga paket per hari secara manual melalui Admin</strong> agar kuota sesi paket hari itu dikembalikan utuh.
                         </p>
                       </div>
 
-                      {/* Aturan 3: Main > 30 menit */}
+                      {/* Aturan 3: Hujan > 30 - 60 menit */}
                       <div className="bg-white/95 p-3.5 rounded-xl border border-slate-200 space-y-1.5 shadow-2xs">
                         <div className="flex items-center justify-between">
-                          <span className="font-extrabold text-slate-800 text-xs">3. Latihan &gt; 30 Menit</span>
+                          <span className="font-extrabold text-slate-800 text-xs">3. Hujan &gt; 30 - 60 Menit</span>
                           <span className="text-[10px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full border border-slate-300">
-                            Dihitung Full 1 Sesi
+                            Paket Hangus
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-600 leading-relaxed">
-                          Jika pada saat latihan sudah berlangsung 30 menit ke atas lalu hujan turun, maka <strong>dihitung full 1 sesi</strong>. Kuota paket latihan murid/customer <strong>akan berkurang 1 sesi</strong> (contoh: jika paket 10 sesi maka berkurang 1 menjadi 9 sesi).
+                          Jika hujan turun setelah latihan berjalan di atas 30 hingga 60 menit, Coach melapor dan Admin memverifikasi. <strong>Paket sesi (per hari) yang dipakai otomatis hangus / terpakai penuh oleh sistem</strong> tanpa pengembalian kuota.
                         </p>
                       </div>
                     </div>

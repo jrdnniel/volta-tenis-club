@@ -12,7 +12,7 @@ const LoginPage = () => {
   const from = location.state?.from?.pathname || '/dashboard'
 
   const [formData, setFormData] = useState({
-    email: '',
+    identifier: '',
     password: '',
   })
   const [showPassword, setShowPassword] = useState(false)
@@ -30,20 +30,20 @@ const LoginPage = () => {
     setLoading(true)
 
     try {
-      await login(formData.email, formData.password)
+      await login(formData.identifier.trim(), formData.password)
       navigate(from, { replace: true })
     } catch (err) {
       switch (err.code) {
         case 'auth/user-not-found':
         case 'auth/wrong-password':
         case 'auth/invalid-credential':
-          setError('Email atau kata sandi yang Anda masukkan salah.')
+          setError('Email / nomor HP atau kata sandi yang Anda masukkan salah.')
           break
         case 'auth/too-many-requests':
           setError('Terlalu banyak percobaan gagal. Silakan coba beberapa saat lagi.')
           break
         default:
-          setError('Gagal masuk. Periksa kembali koneksi atau data akun Anda.')
+          setError(err.message || 'Gagal masuk. Periksa kembali koneksi atau data akun Anda.')
       }
     } finally {
       setLoading(false)
@@ -65,7 +65,7 @@ const LoginPage = () => {
   }
 
   return (
-    <div className="h-screen overflow-hidden flex flex-col lg:flex-row bg-[#FAF8F5] text-slate-800 antialiased font-sans selection:bg-emerald-100 selection:text-emerald-900 relative">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#FAF8F5] text-slate-800 antialiased font-sans selection:bg-emerald-100 selection:text-emerald-900 relative">
       {/* NAVBAR */}
       <header className="fixed top-0 left-0 w-full z-40 py-5 pointer-events-none">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -138,7 +138,7 @@ const LoginPage = () => {
       </div>
 
       {/* KOLOM KANAN: FORMULIR LOGIN */}
-      <div className="w-full lg:w-1/2 bg-white px-6 sm:px-8 xl:px-12 pt-24 pb-8 flex flex-col justify-between h-full overflow-hidden">
+      <div className="w-full lg:w-1/2 bg-white px-6 sm:px-8 xl:px-12 pt-24 pb-8 flex flex-col justify-between min-h-screen">
         <div className="w-full max-w-sm mx-auto my-auto py-2">
           <span className="text-xs font-semibold tracking-wider uppercase text-slate-400 block mb-1">
             Masuk Akun
@@ -162,14 +162,14 @@ const LoginPage = () => {
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Alamat Email
+                Email atau Nomor HP
               </label>
               <input
-                type="email"
-                name="email"
+                type="text"
+                name="identifier"
                 required
-                placeholder="nama@email.com"
-                value={formData.email}
+                placeholder="nama@email.com atau 0812xxxxxxx"
+                value={formData.identifier}
                 onChange={handleChange}
                 className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 transition-colors"
               />
@@ -198,6 +198,14 @@ const LoginPage = () => {
                 >
                   {showPassword ? 'Tutup' : 'Lihat'}
                 </button>
+              </div>
+              <div className="flex justify-end mt-1.5">
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-semibold text-emerald-800 hover:text-emerald-900 underline underline-offset-2"
+                >
+                  Lupa Kata Sandi? (Reset OTP)
+                </Link>
               </div>
             </div>
 

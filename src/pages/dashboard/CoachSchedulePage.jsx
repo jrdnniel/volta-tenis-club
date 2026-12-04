@@ -21,6 +21,8 @@ const CoachSchedulePage = () => {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
   // Form state
   const [formData, setFormData] = useState({
@@ -72,21 +74,52 @@ const CoachSchedulePage = () => {
   };
 
   const handleToggle = async (scheduleId, isAvailable) => {
+    setErrorMsg('');
     try {
       await updateCoachSchedule(scheduleId, { isAvailable: !isAvailable });
+      setSuccessMsg(`Slot berhasil ${!isAvailable ? 'diaktifkan' : 'dinonaktifkan'}.`);
+      setTimeout(() => setSuccessMsg(''), 3000);
       await fetchSchedules();
     } catch (err) {
-      console.error('Error toggling schedule:', err);
+      setErrorMsg(err?.message || 'Gagal mengubah status jadwal.');
+    }
+  };
+
+  const handleQuickMatrixToggle = async (dayIndex, slotStart) => {
+    setErrorMsg('');
+    const hourNum = parseInt(slotStart.split(':')[0], 10);
+    const slotEnd = `${String(hourNum + 1).padStart(2, '0')}:${slotStart.split(':')[1]}`;
+    const existing = schedules.find(
+      (s) => Number(s.dayOfWeek) === dayIndex && s.startTime <= slotStart && s.endTime >= slotEnd
+    );
+    try {
+      if (existing) {
+        await updateCoachSchedule(existing.id, { isAvailable: !existing.isAvailable });
+      } else {
+        await addCoachSchedule({
+          coachId,
+          coachName,
+          dayOfWeek: dayIndex,
+          startTime: slotStart,
+          endTime: slotEnd,
+        });
+      }
+      await fetchSchedules();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Slot memiliki booking aktif sehingga tidak dapat dinonaktifkan.');
     }
   };
 
   const handleDelete = async (scheduleId) => {
     if (!window.confirm('Hapus jadwal ini?')) return;
+    setErrorMsg('');
     try {
       await deleteCoachSchedule(scheduleId);
+      setSuccessMsg('Slot jadwal dihapus.');
+      setTimeout(() => setSuccessMsg(''), 3000);
       await fetchSchedules();
     } catch (err) {
-      console.error('Error deleting schedule:', err);
+      setErrorMsg(err?.message || 'Gagal menghapus jadwal.');
     }
   };
 
@@ -113,13 +146,65 @@ const CoachSchedulePage = () => {
             Jadwal Ketersediaan
           </h1>
           <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
-            Atur jam kerja Anda agar member bisa memilih Anda sebagai pelatih.
+            Atur hari dan jam kerja Anda. Slot yang sudah terisi booking Member tidak dapat dinonaktifkan.
           </p>
         </div>
         <Button icon={HiPlus} onClick={() => setModalOpen(true)}>
-          Tambah Jadwal
+          Tambah Jadwal Rentang
         </Button>
       </div>
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm font-medium">
+          {errorMsg}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium">
+          {successMsg}
+        </div>
+      )}
+
+      {/* Matriks Toggle Cepat per Hari & Jam */}
+      <Card>
+        <div className="mb-3">
+          <h3 className="font-bold text-slate-900 text-sm">Matriks Jam Ketersediaan Mingguan</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Klik jam untuk mengaktifkan/menonaktifkan ketersediaan cepat 1 jam per slot.
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <div className="min-w-[680px] space-y-2">
+            {DAYS_OF_WEEK.map((dayName, dayIdx) => (
+              <div key={dayIdx} className="flex items-center gap-2">
+                <span className="w-20 text-xs font-bold text-slate-700 shrink-0">{dayName}</span>
+                <div className="flex flex-wrap gap-1">
+                  {TIME_SLOTS.slice(0, -1).map((slot) => {
+                    const matched = schedules.find(
+                      (s) => Number(s.dayOfWeek) === dayIdx && s.startTime <= slot && s.endTime > slot
+                    );
+                    const isAvail = Boolean(matched?.isAvailable);
+                    return (
+                      <button
+                        key={slot}
+                        type="button"
+                        onClick={() => handleQuickMatrixToggle(dayIdx, slot)}
+                        className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors ${
+                          isAvail
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-slate-50 text-slate-500 border-slate-200 hover:border-emerald-400'
+                        }`}
+                      >
+                        {slot}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Card>
 
       {/* Schedule by Day */}
       <div className="space-y-4">

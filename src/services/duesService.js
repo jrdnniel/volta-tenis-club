@@ -1,27 +1,6 @@
-import {
-  collection,
-  doc,
-  getDocs,
-  getDoc,
-  setDoc,
-  addDoc,
-  updateDoc,
-  query,
-  where,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../config/firebase';
+import { apiRequest } from '../config/api';
 import { DUES_STATUS } from '../utils/constants';
-import { createNotification } from './notificationService';
 
-const DUES_COLLECTION = 'dues';
-const PAYMENTS_COLLECTION = 'payments';
-const MEMBER_PACKAGES_COLLECTION = 'member_packages';
-
-/**
- * Normalisasi data tagihan/iuran dari berbagai sumber (koleksi dues atau member_packages)
- * Menjadi satu struktur standar yang kaya informasi.
- */
 export const normalizeDuesItem = (item, source = 'dues') => {
   const isPaid =
     item.status === DUES_STATUS.PAID ||
@@ -36,8 +15,7 @@ export const normalizeDuesItem = (item, source = 'dues') => {
     Number(item.price) ||
     0;
 
-  // Tanggal Pembuatan / Pembelian
-  const rawCreatedAt = item.createdAt || item.paidAt || item.date;
+  const rawCreatedAt = item.createdAt || item.created_at || item.paidAt || item.paid_at || item.date;
   let createdAtDate = null;
   if (rawCreatedAt?.toDate) {
     createdAtDate = rawCreatedAt.toDate();
@@ -49,8 +27,7 @@ export const normalizeDuesItem = (item, source = 'dues') => {
     createdAtDate = new Date();
   }
 
-  // Tanggal Pelunasan / Konfirmasi
-  const rawPaidAt = item.paidAt || item.confirmedAt;
+  const rawPaidAt = item.paidAt || item.paid_at || item.confirmedAt || item.confirmed_at;
   let paidAtDate = null;
   if (rawPaidAt?.toDate) {
     paidAtDate = rawPaidAt.toDate();
@@ -66,349 +43,160 @@ export const normalizeDuesItem = (item, source = 'dues') => {
     packageDocId: source === 'member_packages' ? item.id : item.packageDocId || null,
     source,
     isPackage: true,
-    packageName: item.packageName || (item.month && item.year ? `Iuran Anggota Bulan ${item.month}/${item.year}` : 'Paket Pelatihan Volta'),
-    packageCategory: item.packageCategory || item.category || 'Paket Pelatihan',
-    sessionCount: item.sessionCount || item.remainingSessions || 1,
+    packageName:
+      item.packageName ||
+      item.package_name ||
+      (item.month && item.year ? `Iuran Anggota Bulan ${item.month}/${item.year}` : 'Paket Pelatihan Volta'),
+    packageCategory: item.packageCategory || item.package_category || item.category || 'Paket Pelatihan',
+    sessionCount: item.sessionCount || item.session_count || item.remainingSessions || item.remaining_sessions || 1,
     duration: item.duration || '60 Menit',
-    courtNote: item.courtNote || 'Basecamp / Out Basecamp',
-    userId: item.userId,
-    userName: item.userName || 'Member Volta',
-    userEmail: item.userEmail || '',
-    userPhone: item.userPhone || '',
+    courtNote: item.courtNote || item.court_note || 'Basecamp / Out Basecamp',
+    userId: item.userId || item.user_id,
+    userName: item.userName || item.user_name || 'Member Volta',
+    userEmail: item.userEmail || item.user_email || '',
+    userPhone: item.userPhone || item.user_phone || '',
     amount,
-    amountPaid: isPaid ? amount : (Number(item.amountPaid) || 0),
+    amountPaid: isPaid ? amount : (Number(item.amountPaid ?? item.amount_paid) || 0),
     status: isPaid ? DUES_STATUS.PAID : DUES_STATUS.UNPAID,
-    paymentStatus: isPaid ? 'paid' : (item.paymentStatus || 'pending_confirmation'),
-    paymentMethod: item.paymentMethod || (item.paymentBank ? `VA ${item.paymentBank}` : 'Transfer Bank'),
-    paymentBank: item.paymentBank || '',
-    vaNumber: item.vaNumber || '',
+    paymentStatus: isPaid ? 'paid' : (item.paymentStatus || item.payment_status || 'pending_confirmation'),
+    paymentMethod:
+      item.paymentMethod ||
+      item.payment_method ||
+      (item.paymentBank || item.payment_bank ? `VA ${item.paymentBank || item.payment_bank}` : 'Transfer Bank'),
+    paymentBank: item.paymentBank || item.payment_bank || '',
+    vaNumber: item.vaNumber || item.va_number || '',
+    proofUrl: item.proofUrl || item.proof_url || '',
+    rejectReason: item.rejectReason || item.reject_reason || '',
+    saldoUsed: Number(item.saldoUsed ?? item.saldo_used ?? 0),
     notes: item.notes || '',
     createdAtDate,
     paidAtDate,
-    createdAt: item.createdAt,
-    paidAt: item.paidAt,
-    confirmedBy: item.confirmedBy || item.verifiedBy || null,
+    createdAt: rawCreatedAt,
+    paidAt: rawPaidAt,
+    confirmedBy: item.confirmedBy || item.confirmed_by || item.verifiedBy || item.verified_by || null,
   };
 };
 
-/**
- * Mengambil seluruh tagihan/iuran member (baik dari koleksi dues maupun pembelian paket di member_packages)
- * Menggabungkan dan menduplikasi data dengan rapi.
- */
+const mergeDuesAndPackages = (duesItems = [], packageItems = []) => {
+  const mergedMap = new Map();
+
+  duesItems.forEach((d) => {
+    const normalized = normalizeDuesItem(d, 'dues');
+    const key = d.packageDocId || d.id;
+    mergedMap.set(key, normalized);
+  });
+
+  packageItems.forEach((p) => {
+    const normalized = normalizeDuesItem(p, 'member_packages');
+    if (mergedMap.has(p.id)) {
+      const existing = mergedMap.get(p.id);
+      if (normalized.status === DUES_STATUS.PAID && existing.status !== DUES_STATUS.PAID) {
+        mergedMap.set(p.id, { ...existing, ...normalized, status: DUES_STATUS.PAID, paymentStatus: 'paid' });
+      } else {
+        mergedMap.set(p.id, {
+          ...existing,
+          userPhone: existing.userPhone || normalized.userPhone,
+          userEmail: existing.userEmail || normalized.userEmail,
+          packageDocId: p.id,
+        });
+      }
+    } else {
+      mergedMap.set(p.id, normalized);
+    }
+  });
+
+  const results = Array.from(mergedMap.values());
+  results.sort((a, b) => {
+    const tA = a.createdAtDate ? a.createdAtDate.getTime() : 0;
+    const tB = b.createdAtDate ? b.createdAtDate.getTime() : 0;
+    return tB - tA;
+  });
+
+  return results;
+};
+
 export const getUserDues = async (userId) => {
   if (!userId) return [];
-
   try {
-    const [duesSnap, packagesSnap] = await Promise.all([
-      getDocs(query(collection(db, DUES_COLLECTION), where('userId', '==', userId))),
-      getDocs(query(collection(db, MEMBER_PACKAGES_COLLECTION), where('userId', '==', userId))),
-    ]);
-
-    const duesItems = duesSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-    const packageItems = packagesSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-
-    const mergedMap = new Map();
-
-    // 1. Masukkan data dues
-    duesItems.forEach((d) => {
-      const normalized = normalizeDuesItem(d, 'dues');
-      const key = d.packageDocId || d.id;
-      mergedMap.set(key, normalized);
-    });
-
-    // 2. Masukkan data member_packages (jika belum ada atau jika member_packages memiliki status lebih mutakhir)
-    packageItems.forEach((p) => {
-      const normalized = normalizeDuesItem(p, 'member_packages');
-      if (mergedMap.has(p.id)) {
-        // Gabungkan info agar komplit
-        const existing = mergedMap.get(p.id);
-        if (normalized.status === DUES_STATUS.PAID && existing.status !== DUES_STATUS.PAID) {
-          mergedMap.set(p.id, { ...existing, ...normalized, status: DUES_STATUS.PAID, paymentStatus: 'paid' });
-        }
-      } else {
-        mergedMap.set(p.id, normalized);
-      }
-    });
-
-    const results = Array.from(mergedMap.values());
-
-    // Sort descending (terbaru di atas)
-    results.sort((a, b) => {
-      const tA = a.createdAtDate ? a.createdAtDate.getTime() : 0;
-      const tB = b.createdAtDate ? b.createdAtDate.getTime() : 0;
-      return tB - tA;
-    });
-
-    return results;
+    const { dues, memberPackages } = await apiRequest('/api/dues/my');
+    return mergeDuesAndPackages(dues, memberPackages);
   } catch (error) {
     console.error('Error fetching user dues:', error);
     return [];
   }
 };
 
-/**
- * [ADMIN] Mengambil SEMUA pembayaran dan tagihan paket member di klub.
- * Mencakup data dari koleksi dues dan member_packages.
- */
 export const getAllDuesPaymentsForAdmin = async () => {
   try {
-    const [duesSnap, packagesSnap] = await Promise.all([
-      getDocs(collection(db, DUES_COLLECTION)),
-      getDocs(collection(db, MEMBER_PACKAGES_COLLECTION)),
-    ]);
-
-    const duesItems = duesSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-    const packageItems = packagesSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-
-    const mergedMap = new Map();
-
-    duesItems.forEach((d) => {
-      const normalized = normalizeDuesItem(d, 'dues');
-      const key = d.packageDocId || d.id;
-      mergedMap.set(key, normalized);
-    });
-
-    packageItems.forEach((p) => {
-      const normalized = normalizeDuesItem(p, 'member_packages');
-      if (mergedMap.has(p.id)) {
-        const existing = mergedMap.get(p.id);
-        if (normalized.status === DUES_STATUS.PAID && existing.status !== DUES_STATUS.PAID) {
-          mergedMap.set(p.id, { ...existing, ...normalized, status: DUES_STATUS.PAID, paymentStatus: 'paid' });
-        } else {
-          // Lengkapi info kontak jika kosong
-          mergedMap.set(p.id, {
-            ...existing,
-            userPhone: existing.userPhone || normalized.userPhone,
-            userEmail: existing.userEmail || normalized.userEmail,
-            packageDocId: p.id,
-          });
-        }
-      } else {
-        mergedMap.set(p.id, normalized);
-      }
-    });
-
-    const results = Array.from(mergedMap.values());
-
-    // Urutkan terbaru di paling atas
-    results.sort((a, b) => {
-      const tA = a.createdAtDate ? a.createdAtDate.getTime() : 0;
-      const tB = b.createdAtDate ? b.createdAtDate.getTime() : 0;
-      return tB - tA;
-    });
-
-    return results;
+    const { dues, memberPackages } = await apiRequest('/api/dues/admin/all');
+    return mergeDuesAndPackages(dues, memberPackages);
   } catch (error) {
     console.error('Error fetching all dues for admin:', error);
     return [];
   }
 };
 
-/**
- * [ADMIN] Mengonfirmasi pembayaran iuran / paket menjadi LUNAS.
- * Mengubah status pembayaran menjadi lunas di seluruh koleksi terkait dan mengaktifkan paket sesi member.
- */
-export const confirmDuesPaymentByAdmin = async (item, adminUid = null) => {
-  const adminId = adminUid || 'admin';
-
-  // 1. Update di koleksi member_packages jika ada relasi paket
-  const pkgId = item.packageDocId || (item.source === 'member_packages' ? item.id : null);
-  if (pkgId) {
-    try {
-      const pkgRef = doc(db, MEMBER_PACKAGES_COLLECTION, pkgId);
-      const pkgSnap = await getDoc(pkgRef);
-      if (pkgSnap.exists()) {
-        await updateDoc(pkgRef, {
-          status: 'active',
-          paymentStatus: 'paid',
-          confirmedBy: adminId,
-          confirmedAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } catch (err) {
-      console.warn('Gagal update member_packages saat konfirmasi dues:', err);
-    }
-  }
-
-  // 2. Update di koleksi dues
-  const duesId = item.duesDocId || (item.source === 'dues' ? item.id : null);
-  if (duesId) {
-    try {
-      const duesRef = doc(db, DUES_COLLECTION, duesId);
-      const duesSnap = await getDoc(duesRef);
-      if (duesSnap.exists()) {
-        await updateDoc(duesRef, {
-          status: DUES_STATUS.PAID,
-          paymentStatus: 'paid',
-          amountPaid: item.amount,
-          paidAt: serverTimestamp(),
-          verifiedBy: adminId,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } catch (err) {
-      console.warn('Gagal update dues doc:', err);
-    }
-  } else if (pkgId) {
-    // Jika belum tercatat di koleksi dues, buatkan catatannya
-    try {
-      await addDoc(collection(db, DUES_COLLECTION), {
-        type: 'package_dues',
-        packageDocId: pkgId,
-        packageName: item.packageName,
-        packageCategory: item.packageCategory || '',
-        sessionCount: item.sessionCount || 1,
-        remainingSessions: item.sessionCount || 1,
-        userId: item.userId,
-        userName: item.userName,
-        userEmail: item.userEmail || '',
-        userPhone: item.userPhone || '',
-        amount: item.amount,
-        amountPaid: item.amount,
-        paymentMethod: item.paymentMethod || 'va_bank',
-        status: DUES_STATUS.PAID,
-        paymentStatus: 'paid',
-        paidAt: serverTimestamp(),
-        createdAt: item.createdAt || serverTimestamp(),
-        verifiedBy: adminId,
-      });
-    } catch (err) {
-      console.warn('Gagal buat dues record baru:', err);
-    }
-  }
-
-  // 3. Kirim notifikasi konfirmasi ke member
-  if (item.userId) {
-    try {
-      await createNotification({
-        title: 'Pembayaran Dikonfirmasi Lunas!',
-        message: `Pembayaran ${item.packageName || 'paket latihan'} Anda telah diverifikasi dan dinyatakan Lunas oleh Admin. Sesi latihan Anda kini telah aktif!`,
-        type: 'package_confirmed',
-        userId: item.userId,
-        role: 'member',
-        link: '/dashboard/booking',
-      });
-    } catch (notifErr) {
-      console.warn('Notification non-blocking error:', notifErr);
-    }
-  }
-
+export const confirmDuesPaymentByAdmin = async (item) => {
+  await apiRequest('/api/dues/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ item }),
+  });
   return true;
 };
 
-// Generate monthly dues for all active members
+export const rejectDuesPaymentByAdmin = async (item, reason = '') => {
+  await apiRequest('/api/dues/reject', {
+    method: 'POST',
+    body: JSON.stringify({ item, reason }),
+  });
+  return true;
+};
+
+export const reuploadDuesProof = async (duesId, { proofUrl, notes = '' }) => {
+  return await apiRequest(`/api/dues/${encodeURIComponent(duesId)}/reupload-proof`, {
+    method: 'POST',
+    body: JSON.stringify({ proofUrl, notes }),
+  });
+};
+
 export const generateMonthlyDues = async (year, month, amount, members) => {
-  const results = [];
-
-  for (const member of members) {
-    const duesId = `${member.uid}_${year}_${String(month).padStart(2, '0')}`;
-    const docRef = doc(db, DUES_COLLECTION, duesId);
-    const existing = await getDoc(docRef);
-
-    if (!existing.exists()) {
-      await setDoc(docRef, {
-        userId: member.uid,
-        userName: member.displayName,
-        year,
-        month,
-        amount,
-        amountPaid: 0,
-        status: DUES_STATUS.UNPAID,
-        paidAt: null,
-        createdAt: serverTimestamp(),
-      });
-      results.push(duesId);
-    }
-  }
-
-  return results;
+  const data = await apiRequest('/api/dues/generate', {
+    method: 'POST',
+    body: JSON.stringify({ year, month, amount, members }),
+  });
+  return data.results || [];
 };
 
-// Get all dues with a specific status
 export const getDuesByStatus = async (status) => {
-  const q = query(
-    collection(db, DUES_COLLECTION),
-    where('status', '==', status)
-  );
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-};
-
-// Get dues for a specific period
-export const getDuesByPeriod = async (year, month) => {
-  const q = query(
-    collection(db, DUES_COLLECTION),
-    where('year', '==', year),
-    where('month', '==', month)
-  );
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-};
-
-// Record a payment
-export const recordPayment = async (paymentData) => {
-  const paymentRef = await addDoc(collection(db, PAYMENTS_COLLECTION), {
-    ...paymentData,
-    verificationStatus: 'pending',
-    verifiedBy: null,
-    paidAt: serverTimestamp(),
-  });
-
-  const duesRef = doc(db, DUES_COLLECTION, paymentData.duesId);
-  const duesDoc = await getDoc(duesRef);
-
-  if (duesDoc.exists()) {
-    const duesData = duesDoc.data();
-    const newAmountPaid = (duesData.amountPaid || 0) + paymentData.amount;
-    const newStatus =
-      newAmountPaid >= duesData.amount ? DUES_STATUS.PAID : DUES_STATUS.PARTIAL;
-
-    await updateDoc(duesRef, {
-      amountPaid: newAmountPaid,
-      status: newStatus,
-      paidAt: newStatus === DUES_STATUS.PAID ? serverTimestamp() : null,
-    });
+  if (Array.isArray(status)) {
+    return await apiRequest(`/api/dues?statuses=${encodeURIComponent(status.join(','))}`);
   }
-
-  return paymentRef.id;
+  return await apiRequest(`/api/dues?status=${encodeURIComponent(status)}`);
 };
 
-// Get payment history for a user
-export const getUserPayments = async (userId) => {
-  const q = query(
-    collection(db, PAYMENTS_COLLECTION),
-    where('userId', '==', userId)
-  );
-  const snapshot = await getDocs(q);
-  const payments = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  return payments.sort((a, b) => {
-    const timeA = a.paidAt?.seconds || 0;
-    const timeB = b.paidAt?.seconds || 0;
-    return timeB - timeA;
+export const getDuesByPeriod = async (year, month) => {
+  return await apiRequest(`/api/dues?year=${year}&month=${month}`);
+};
+
+export const recordPayment = async (paymentData) => {
+  const data = await apiRequest('/api/dues/payments', {
+    method: 'POST',
+    body: JSON.stringify(paymentData),
+  });
+  return data.id;
+};
+
+export const getUserPayments = async () => {
+  return await apiRequest('/api/dues/payments/my');
+};
+
+export const verifyPayment = async (paymentId, _adminUid, status) => {
+  await apiRequest(`/api/dues/payments/${encodeURIComponent(paymentId)}/verify`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
   });
 };
 
-// Verify a payment (admin)
-export const verifyPayment = async (paymentId, adminUid, status) => {
-  const docRef = doc(db, PAYMENTS_COLLECTION, paymentId);
-  await updateDoc(docRef, {
-    verificationStatus: status,
-    verifiedBy: adminUid,
-  });
-};
-
-// Get pending payments (admin)
 export const getPendingPayments = async () => {
-  const q = query(
-    collection(db, PAYMENTS_COLLECTION),
-    where('verificationStatus', '==', 'pending')
-  );
-  const snapshot = await getDocs(q);
-  const payments = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  return payments.sort((a, b) => {
-    const timeA = a.paidAt?.seconds || 0;
-    const timeB = b.paidAt?.seconds || 0;
-    return timeB - timeA;
-  });
+  return await apiRequest('/api/dues/payments/pending');
 };

@@ -1,64 +1,40 @@
-import {
-  collection,
-  doc,
-  getDocs,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  query,
-  where,
-  orderBy,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../config/firebase';
-
-const COLLECTION = 'coachSchedules';
+import { apiRequest } from '../config/api';
 
 // Get schedule for a specific coach
 export const getCoachSchedule = async (coachId) => {
-  const q = query(
-    collection(db, COLLECTION),
-    where('coachId', '==', coachId)
-  );
-  const snapshot = await getDocs(q);
-  const schedules = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  return schedules.sort((a, b) => (a.dayOfWeek ?? 0) - (b.dayOfWeek ?? 0));
+  return await apiRequest(`/api/coach-schedules?coachId=${encodeURIComponent(coachId)}`);
 };
 
 // Add a schedule slot for a coach
 export const addCoachSchedule = async (scheduleData) => {
-  const docRef = await addDoc(collection(db, COLLECTION), {
-    ...scheduleData,
-    isAvailable: true,
-    createdAt: serverTimestamp(),
+  const data = await apiRequest('/api/coach-schedules', {
+    method: 'POST',
+    body: JSON.stringify(scheduleData),
   });
-  return docRef.id;
+  return data.id;
 };
 
 // Update a schedule slot
 export const updateCoachSchedule = async (scheduleId, data) => {
-  const docRef = doc(db, COLLECTION, scheduleId);
-  await updateDoc(docRef, data);
+  await apiRequest(`/api/coach-schedules/${encodeURIComponent(scheduleId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
 };
 
 // Delete a schedule slot
 export const deleteCoachSchedule = async (scheduleId) => {
-  await deleteDoc(doc(db, COLLECTION, scheduleId));
+  await apiRequest(`/api/coach-schedules/${encodeURIComponent(scheduleId)}`, {
+    method: 'DELETE',
+  });
 };
 
 // Get available coaches for a specific day and time
 export const getAvailableCoaches = async (dayOfWeek, startTime, endTime) => {
-  const q = query(
-    collection(db, COLLECTION),
-    where('dayOfWeek', '==', dayOfWeek),
-    where('isAvailable', '==', true)
-  );
-  const snapshot = await getDocs(q);
-  const schedules = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-
-  // Filter coaches whose schedule covers the requested time
-  return schedules.filter(
-    (schedule) => schedule.startTime <= startTime && schedule.endTime >= endTime
-  );
+  const params = new URLSearchParams({
+    dayOfWeek: String(dayOfWeek),
+    startTime: startTime || '',
+    endTime: endTime || '',
+  });
+  return await apiRequest(`/api/coach-schedules?${params.toString()}`);
 };
-

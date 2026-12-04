@@ -130,7 +130,7 @@ const CoachApplyPage = () => {
                 Lamaran Terkirim
               </h2>
               <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto mb-8 font-normal">
-                Tim manajemen Volta Tenis Club akan meninjau pengalaman dan sertifikasi kepelatihan Anda. Kami akan menghubungi Anda segera.
+                Tim manajemen Volta Tenis Club akan meninjau kualifikasi kepelatihan Anda. Jika disetujui, Admin akan mengirimkan <strong>Tautan Undangan Privat</strong> secara langsung untuk mengaktifkan akun Pelatih Anda.
               </p>
               <Link
                 to="/"
@@ -151,7 +151,7 @@ const CoachApplyPage = () => {
               </h2>
 
               <p className="text-xs sm:text-sm text-slate-500 leading-relaxed font-normal mb-6">
-                Kirimkan kualifikasi melatih Anda untuk bergabung dengan tim pelatih resmi Volta Tenis.
+                Kirimkan kualifikasi melatih Anda untuk seleksi tim pelatih resmi Volta Tenis. Demi privasi &amp; keamanan, akun Pelatih hanya dapat diaktifkan menggunakan tautan undangan privat setelah lamaran disetujui Admin.
               </p>
 
               {error && (

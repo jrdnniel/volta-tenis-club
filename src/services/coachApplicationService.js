@@ -1,17 +1,4 @@
-import {
-  collection,
-  addDoc,
-  getDocs,
-  doc,
-  updateDoc,
-  query,
-  orderBy,
-  where,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../config/firebase';
-
-const APPLICATION_COLLECTION = 'coachApplications';
+import { apiRequest } from '../config/api';
 
 export const APPLICATION_STATUS = {
   PENDING: 'pending',
@@ -19,80 +6,38 @@ export const APPLICATION_STATUS = {
   REJECTED: 'rejected',
 };
 
-/**
- * Submit a new coach application.
- */
+const normalizeApp = (d) => ({
+  ...d,
+  createdAt: d.createdAt ? new Date(d.createdAt) : null,
+  updatedAt: d.updatedAt ? new Date(d.updatedAt) : null,
+  reviewedAt: d.reviewedAt ? new Date(d.reviewedAt) : null,
+});
+
 export const submitCoachApplication = async (applicationData) => {
-  const docRef = await addDoc(collection(db, APPLICATION_COLLECTION), {
-    ...applicationData,
-    status: APPLICATION_STATUS.PENDING,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    reviewedBy: null,
-    reviewedAt: null,
-    reviewNote: '',
+  const data = await apiRequest('/api/coach-applications', {
+    method: 'POST',
+    body: JSON.stringify(applicationData),
   });
-
-  return docRef.id;
+  return data.id;
 };
 
-/**
- * Get all coach applications (admin view).
- */
 export const getAllApplications = async () => {
-  const q = query(
-    collection(db, APPLICATION_COLLECTION),
-    orderBy('createdAt', 'desc')
-  );
-
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map((d) => ({
-    id: d.id,
-    ...d.data(),
-    createdAt: d.data().createdAt?.toDate?.() || null,
-    updatedAt: d.data().updatedAt?.toDate?.() || null,
-    reviewedAt: d.data().reviewedAt?.toDate?.() || null,
-  }));
+  const rows = await apiRequest('/api/coach-applications');
+  return rows.map(normalizeApp);
 };
 
-/**
- * Get applications by status.
- */
 export const getApplicationsByStatus = async (status) => {
-  const q = query(
-    collection(db, APPLICATION_COLLECTION),
-    where('status', '==', status)
-  );
+  const rows = await apiRequest(`/api/coach-applications?status=${encodeURIComponent(status)}`);
+  return rows.map(normalizeApp);
+};
 
-  const snapshot = await getDocs(q);
-  const data = snapshot.docs.map((d) => ({
-    id: d.id,
-    ...d.data(),
-    createdAt: d.data().createdAt?.toDate?.() || null,
-  }));
-  return data.sort((a, b) => {
-    const timeA = a.createdAt?.getTime?.() || 0;
-    const timeB = b.createdAt?.getTime?.() || 0;
-    return timeB - timeA;
+export const updateApplicationStatus = async (applicationId, status, _reviewedByUid, reviewNote = '') => {
+  await apiRequest(`/api/coach-applications/${encodeURIComponent(applicationId)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, reviewNote }),
   });
 };
 
-/**
- * Update application status (approve/reject).
- */
-export const updateApplicationStatus = async (applicationId, status, reviewedByUid, reviewNote = '') => {
-  await updateDoc(doc(db, APPLICATION_COLLECTION, applicationId), {
-    status,
-    reviewedBy: reviewedByUid,
-    reviewedAt: serverTimestamp(),
-    reviewNote,
-    updatedAt: serverTimestamp(),
-  });
-};
-
-// Aliases for compatibility
 export const submitApplication = submitCoachApplication;
 export const createCoachApplication = submitCoachApplication;
 export const applyAsCoach = submitCoachApplication;
-
-
