@@ -167,42 +167,69 @@ const CoachSchedulePage = () => {
 
       {/* Matriks Toggle Cepat per Hari & Jam */}
       <Card>
-        <div className="mb-3">
-          <h3 className="font-bold text-slate-900 text-sm">Matriks Jam Ketersediaan Mingguan</h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Klik jam untuk mengaktifkan/menonaktifkan ketersediaan cepat 1 jam per slot.
-          </p>
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h3 className="font-bold text-slate-900 text-sm">Matriks Jam Ketersediaan Mingguan</h3>
+            <p className="text-xs text-slate-500 mt-1">
+              Pilih jam untuk mengatur ketersediaan dalam interval 1 jam.
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] text-slate-500">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-700" />
+              Aktif
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-slate-100 border border-slate-200" />
+              Tidak aktif
+            </span>
+          </div>
         </div>
-        <div className="overflow-x-auto">
-          <div className="min-w-[680px] space-y-2">
-            {DAYS_OF_WEEK.map((dayName, dayIdx) => (
-              <div key={dayIdx} className="flex items-center gap-2">
-                <span className="w-20 text-xs font-bold text-slate-700 shrink-0">{dayName}</span>
-                <div className="flex flex-wrap gap-1">
-                  {TIME_SLOTS.slice(0, -1).map((slot) => {
-                    const matched = schedules.find(
-                      (s) => Number(s.dayOfWeek) === dayIdx && s.startTime <= slot && s.endTime > slot
-                    );
-                    const isAvail = Boolean(matched?.isAvailable);
-                    return (
-                      <button
-                        key={slot}
-                        type="button"
-                        onClick={() => handleQuickMatrixToggle(dayIdx, slot)}
-                        className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors ${
-                          isAvail
-                            ? 'bg-emerald-700 text-white border-emerald-700'
-                            : 'bg-slate-50 text-slate-500 border-slate-200 hover:border-emerald-400'
-                        }`}
-                      >
-                        {slot}
-                      </button>
-                    );
-                  })}
+        <div className="space-y-2.5">
+          {DAYS_OF_WEEK.map((dayName, dayIdx) => {
+            const daySlots = TIME_SLOTS.slice(0, -1).map((slot) => {
+              const matched = schedules.find(
+                (s) => Number(s.dayOfWeek) === dayIdx && s.startTime <= slot && s.endTime > slot
+              );
+              return { slot, isAvailable: Boolean(matched?.isAvailable) };
+            });
+            const activeCount = daySlots.filter((item) => item.isAvailable).length;
+
+            return (
+              <div
+                key={dayIdx}
+                className="grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 sm:grid-cols-[5.5rem_minmax(0,1fr)] sm:items-start sm:gap-3"
+              >
+                <div className="flex items-center justify-between sm:flex-col sm:items-start sm:gap-1.5 sm:pt-1">
+                  <span className="text-xs font-bold text-slate-800">{dayName}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    activeCount > 0
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-slate-200/70 text-slate-500'
+                  }`}>
+                    {activeCount} aktif
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {daySlots.map(({ slot, isAvailable }) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => handleQuickMatrixToggle(dayIdx, slot)}
+                      aria-pressed={isAvailable}
+                      className={`min-w-[2.9rem] rounded-md border px-1.5 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+                        isAvailable
+                          ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+                          : 'border-slate-200 bg-white text-slate-500 hover:border-emerald-400 hover:bg-emerald-50'
+                      }`}
+                    >
+                      {slot}
+                    </button>
+                  ))}
                 </div>
               </div>
-            ))}
-          </div>
+            );
+          })}
         </div>
       </Card>
 

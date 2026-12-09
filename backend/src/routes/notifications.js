@@ -1,7 +1,7 @@
 import express from 'express';
 import crypto from 'crypto';
 import { query } from '../config/db.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 import { mapNotification } from '../utils/mappers.js';
 
 const router = express.Router();
@@ -31,7 +31,7 @@ router.get('/', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/', requireAuth, async (req, res, next) => {
+router.post('/', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const {
       type = 'SESSION_COMPLETED',
@@ -76,7 +76,23 @@ router.post('/', requireAuth, async (req, res, next) => {
 
 router.patch('/:id/read', requireAuth, async (req, res, next) => {
   try {
-    await query('UPDATE notifications SET is_read = 1, read_at = NOW() WHERE id = ?', [req.params.id]);
+    const targetRole = req.user.role === 'admin' ? 'admin' : req.user.role === 'coach' ? 'coach' : 'member';
+    if (targetRole === 'admin') {
+      await query(
+        "UPDATE notifications SET is_read = 1, read_at = NOW() WHERE id = ? AND target_role = 'admin'",
+        [req.params.id]
+      );
+    } else if (targetRole === 'coach') {
+      await query(
+        "UPDATE notifications SET is_read = 1, read_at = NOW() WHERE id = ? AND target_role = 'coach' AND (user_id IS NULL OR user_id = ?)",
+        [req.params.id, req.user.uid]
+      );
+    } else {
+      await query(
+        "UPDATE notifications SET is_read = 1, read_at = NOW() WHERE id = ? AND target_role = 'member' AND user_id = ?",
+        [req.params.id, req.user.uid]
+      );
+    }
     res.json({ success: true });
   } catch (err) {
     next(err);

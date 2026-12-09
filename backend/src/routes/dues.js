@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { query, withTransaction } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { mapDues, mapMemberPackage, mapPayment } from '../utils/mappers.js';
+import { verifyProofReference } from '../utils/privateProofs.js';
 
 const router = express.Router();
 
@@ -70,9 +71,31 @@ router.post('/confirm', requireAuth, requireRole('admin'), async (req, res, next
 
     const pkgId = item.packageDocId || (item.source === 'member_packages' ? item.id : null);
     const duesId = item.duesDocId || (item.source === 'dues' ? item.id : null);
+    if (!pkgId && !duesId) return res.status(400).json({ error: 'ID tagihan tidak valid.' });
 
     await withTransaction(async (conn) => {
+      let targetUserId = null;
+      let packageName = '';
+      let packageCategory = '';
+      let sessionCount = 1;
+      let duration = '';
+      let courtNote = '';
+      let amount = 0;
       if (pkgId) {
+        const [pkgRows] = await conn.execute('SELECT * FROM member_packages WHERE id = ? FOR UPDATE', [pkgId]);
+        if (pkgRows.length === 0) {
+          const err = new Error('Data paket tidak ditemukan.');
+          err.status = 404;
+          throw err;
+        }
+        const pkg = pkgRows[0];
+        targetUserId = pkg.user_id;
+        packageName = pkg.package_name || 'Paket Pelatihan Volta';
+        packageCategory = pkg.package_category || '';
+        sessionCount = Number(pkg.session_count) || 1;
+        duration = pkg.duration || '';
+        courtNote = pkg.court_note || '';
+        amount = Number(pkg.package_price || pkg.paid_amount || 0);
         await conn.execute(
           "UPDATE member_packages SET status = 'active', payment_status = 'paid', purchase_date = COALESCE(purchase_date, NOW()), expiry_date = COALESCE(expiry_date, DATE_ADD(NOW(), INTERVAL 1 YEAR)), confirmed_by = ?, confirmed_at = NOW() WHERE id = ?",
           [req.user.uid, pkgId]
@@ -80,53 +103,73 @@ router.post('/confirm', requireAuth, requireRole('admin'), async (req, res, next
       }
 
       if (duesId) {
+        const [duesRows] = await conn.execute('SELECT * FROM dues WHERE id = ? FOR UPDATE', [duesId]);
+        if (duesRows.length === 0) {
+          const err = new Error('Tagihan tidak ditemukan.');
+          err.status = 404;
+          throw err;
+        }
+        targetUserId = duesRows[0].user_id;
+        packageName = duesRows[0].package_name || packageName || 'tagihan iuran';
+        amount = Number(duesRows[0].amount || amount);
         await conn.execute(
           "UPDATE dues SET status = 'paid', payment_status = 'paid', amount_paid = ?, paid_at = NOW(), verified_by = ? WHERE id = ?",
-          [Number(item.amount) || 0, req.user.uid, duesId]
+          [amount, req.user.uid, duesId]
         );
         await conn.execute(
           "UPDATE payments SET status = 'Pembayaran Berhasil', verification_status = 'approved', verified_by = ? WHERE dues_id = ?",
           [req.user.uid, duesId]
         );
       } else if (pkgId) {
-        const [existingDues] = await conn.execute('SELECT id FROM dues WHERE package_doc_id = ? LIMIT 1', [pkgId]);
+        const [existingDues] = await conn.execute('SELECT * FROM dues WHERE package_doc_id = ? LIMIT 1 FOR UPDATE', [pkgId]);
         if (existingDues.length > 0) {
           await conn.execute(
             "UPDATE dues SET status = 'paid', payment_status = 'paid', amount_paid = ?, paid_at = NOW(), verified_by = ? WHERE id = ?",
-            [Number(item.amount) || 0, req.user.uid, existingDues[0].id]
+            [amount, req.user.uid, existingDues[0].id]
           );
           await conn.execute(
             "UPDATE payments SET status = 'Pembayaran Berhasil', verification_status = 'approved', verified_by = ? WHERE dues_id = ?",
             [req.user.uid, existingDues[0].id]
           );
         } else {
+          const [userRows] = await conn.execute(
+            'SELECT display_name, email, phone FROM users WHERE uid = ? LIMIT 1',
+            [targetUserId]
+          );
+          if (userRows.length === 0) {
+            const err = new Error('Data member paket tidak ditemukan.');
+            err.status = 404;
+            throw err;
+          }
           const newDuesId = crypto.randomUUID();
           await conn.execute(
             `INSERT INTO dues (
-              id, type, package_doc_id, package_name, package_category, session_count, remaining_sessions,
+              id, type, package_doc_id, package_name, package_category, session_count, remaining_sessions, duration, court_note,
               user_id, user_name, user_email, user_phone, amount, amount_paid, payment_method, status, payment_status, paid_at, verified_by
-            ) VALUES (?, 'package_dues', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', NOW(), ?)`,
+            ) VALUES (?, 'package_dues', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', 'paid', NOW(), ?)`,
             [
               newDuesId,
               pkgId,
-              item.packageName || 'Paket Pelatihan Volta',
-              item.packageCategory || '',
-              Number(item.sessionCount) || 1,
-              Number(item.sessionCount) || 1,
-              item.userId,
-              item.userName || 'Member Volta',
-              item.userEmail || '',
-              item.userPhone || '',
-              Number(item.amount) || 0,
-              Number(item.amount) || 0,
-              item.paymentMethod || 'va_bank',
+              packageName,
+              packageCategory,
+              sessionCount,
+              sessionCount,
+              duration,
+              courtNote,
+              targetUserId,
+              userRows[0].display_name,
+              userRows[0].email,
+              userRows[0].phone,
+              amount,
+              amount,
+              'va_bank',
               req.user.uid,
             ]
           );
         }
       }
 
-      if (item.userId) {
+      if (targetUserId) {
         const notifId = crypto.randomUUID();
         await conn.execute(
           `INSERT INTO notifications (id, type, title, message, target_role, user_id, is_read, metadata_json)
@@ -134,8 +177,8 @@ router.post('/confirm', requireAuth, requireRole('admin'), async (req, res, next
           [
             notifId,
             'Pembayaran Dikonfirmasi Lunas!',
-            `Pembayaran ${item.packageName || 'paket latihan'} Anda telah diverifikasi dan dinyatakan Pembayaran Berhasil oleh Admin. Sesi latihan Anda kini telah aktif!`,
-            item.userId,
+            `Pembayaran ${packageName || 'paket latihan'} Anda telah diverifikasi dan dinyatakan Pembayaran Berhasil oleh Admin. Sesi latihan Anda kini telah aktif!`,
+            targetUserId,
             JSON.stringify({ link: '/dashboard/booking' }),
           ]
         );
@@ -155,15 +198,21 @@ router.post('/reject', requireAuth, requireRole('admin'), async (req, res, next)
 
     const pkgId = item.packageDocId || (item.source === 'member_packages' ? item.id : null);
     const duesId = item.duesDocId || (item.source === 'dues' ? item.id : null);
+    if (!pkgId && !duesId) return res.status(400).json({ error: 'ID tagihan tidak valid.' });
 
     await withTransaction(async (conn) => {
-      let targetUserId = item.userId || null;
+      let targetUserId = null;
+      let packageName = '';
 
       if (pkgId) {
-        const [pkgRows] = await conn.execute('SELECT user_id FROM member_packages WHERE id = ? FOR UPDATE', [pkgId]);
-        if (pkgRows.length > 0) {
-          targetUserId = targetUserId || pkgRows[0].user_id;
+        const [pkgRows] = await conn.execute('SELECT user_id, package_name FROM member_packages WHERE id = ? FOR UPDATE', [pkgId]);
+        if (pkgRows.length === 0) {
+          const err = new Error('Data paket tidak ditemukan.');
+          err.status = 404;
+          throw err;
         }
+        targetUserId = pkgRows[0].user_id;
+        packageName = pkgRows[0].package_name || '';
         await conn.execute(
           "UPDATE member_packages SET status = 'rejected', payment_status = 'rejected', saldo_used = 0, paid_amount = package_price, reject_reason = ?, rejected_by = ?, rejected_at = NOW() WHERE id = ?",
           [reason, req.user.uid, pkgId]
@@ -171,6 +220,14 @@ router.post('/reject', requireAuth, requireRole('admin'), async (req, res, next)
       }
 
       if (duesId) {
+        const [duesRows] = await conn.execute('SELECT user_id, package_name FROM dues WHERE id = ? FOR UPDATE', [duesId]);
+        if (duesRows.length === 0) {
+          const err = new Error('Tagihan tidak ditemukan.');
+          err.status = 404;
+          throw err;
+        }
+        targetUserId = duesRows[0].user_id;
+        packageName = duesRows[0].package_name || packageName;
         await conn.execute(
           "UPDATE dues SET status = 'unpaid', payment_status = 'rejected', amount_paid = 0, reject_reason = ?, notes = ?, verified_by = ? WHERE id = ?",
           [reason, reason, req.user.uid, duesId]
@@ -199,7 +256,7 @@ router.post('/reject', requireAuth, requireRole('admin'), async (req, res, next)
           [
             crypto.randomUUID(),
             'Pembayaran Dinyatakan Tidak Valid',
-            `Pembayaran ${item.packageName || 'tagihan iuran'} ditandai Tidak Valid oleh Admin${reason ? `: ${reason}` : '.'} Silakan unggah ulang bukti transfer di halaman Iuran Saya.`,
+            `Pembayaran ${packageName || 'tagihan iuran'} ditandai Tidak Valid oleh Admin${reason ? `: ${reason}` : '.'} Silakan unggah ulang bukti transfer di halaman Iuran Saya.`,
             targetUserId,
             JSON.stringify({ duesId, packageDocId: pkgId, link: '/dashboard/my-dues' }),
           ]
@@ -215,9 +272,10 @@ router.post('/reject', requireAuth, requireRole('admin'), async (req, res, next)
 
 router.post('/:id/reupload-proof', requireAuth, async (req, res, next) => {
   try {
-    const { proofUrl, notes = '' } = req.body || {};
+    const { notes = '' } = req.body || {};
+    const proofUrl = verifyProofReference(req.body?.proofUrl);
     if (!proofUrl) {
-      return res.status(400).json({ error: 'URL bukti transfer wajib dilampirkan.' });
+      return res.status(400).json({ error: 'Bukti transfer tidak valid atau tautannya kedaluwarsa. Unggah ulang file.' });
     }
 
     await withTransaction(async (conn) => {
@@ -294,35 +352,70 @@ router.post('/generate', requireAuth, requireRole('admin'), async (req, res, nex
 router.post('/payments', requireAuth, async (req, res, next) => {
   try {
     const paymentData = req.body || {};
+    const amount = Number(paymentData.amount);
+    if (!paymentData.duesId || !Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Tagihan dan nominal pembayaran yang valid wajib diisi.' });
+    }
     const paymentId = crypto.randomUUID();
 
     await withTransaction(async (conn) => {
+      const [duesRows] = await conn.execute('SELECT * FROM dues WHERE id = ? FOR UPDATE', [paymentData.duesId]);
+      if (duesRows.length === 0) {
+        const err = new Error('Tagihan tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      const dues = duesRows[0];
+      if (req.user.role !== 'admin' && dues.user_id !== req.user.uid) {
+        const err = new Error('Anda hanya dapat membayar tagihan milik sendiri.');
+        err.status = 403;
+        throw err;
+      }
+      if (dues.status === 'paid') {
+        const err = new Error('Tagihan ini sudah lunas.');
+        err.status = 400;
+        throw err;
+      }
+      const [pendingRows] = await conn.execute(
+        "SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE dues_id = ? AND verification_status = 'pending'",
+        [dues.id]
+      );
+      const remainingAmount =
+        Number(dues.amount) - Number(dues.amount_paid || 0) - Number(pendingRows[0].total || 0);
+      if (amount > remainingAmount) {
+        const err = new Error('Nominal pembayaran melebihi sisa tagihan.');
+        err.status = 400;
+        throw err;
+      }
+
       await conn.execute(
         `INSERT INTO payments (id, dues_id, user_id, amount, payment_method, notes, verification_status, extra_json)
          VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
         [
           paymentId,
-          paymentData.duesId || null,
-          paymentData.userId || req.user.uid,
-          Number(paymentData.amount) || 0,
+          dues.id,
+          dues.user_id,
+          amount,
           paymentData.paymentMethod || 'transfer',
           paymentData.notes || '',
           JSON.stringify({}),
         ]
       );
 
-      if (paymentData.duesId) {
-        const [duesRows] = await conn.execute('SELECT * FROM dues WHERE id = ? FOR UPDATE', [paymentData.duesId]);
-        if (duesRows.length > 0) {
-          const d = duesRows[0];
-          const newAmountPaid = Number(d.amount_paid || 0) + Number(paymentData.amount || 0);
-          const newStatus = newAmountPaid >= Number(d.amount || 0) ? 'paid' : 'partial';
-          await conn.execute(
-            'UPDATE dues SET amount_paid = ?, status = ?, paid_at = ? WHERE id = ?',
-            [newAmountPaid, newStatus, newStatus === 'paid' ? new Date() : null, paymentData.duesId]
-          );
-        }
-      }
+      await conn.execute(
+        "UPDATE dues SET payment_status = 'pending_confirmation' WHERE id = ?",
+        [dues.id]
+      );
+      await conn.execute(
+        `INSERT INTO notifications (id, type, title, message, target_role, is_read, metadata_json)
+         VALUES (?, 'PAYMENT_PENDING', ?, ?, 'admin', 0, ?)`,
+        [
+          crypto.randomUUID(),
+          'Pembayaran Menunggu Verifikasi',
+          `${dues.user_name || 'Member'} mengajukan pembayaran ${Number(amount).toLocaleString('id-ID')} untuk ${dues.package_name || 'tagihan iuran'}.`,
+          JSON.stringify({ duesId: dues.id, link: '/dashboard/dues' }),
+        ]
+      );
     });
 
     res.status(201).json({ id: paymentId });
@@ -352,11 +445,51 @@ router.get('/payments/pending', requireAuth, requireRole('admin'), async (_req, 
 router.patch('/payments/:id/verify', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const { status } = req.body || {};
-    await query('UPDATE payments SET verification_status = ?, verified_by = ? WHERE id = ?', [
-      status,
-      req.user.uid,
-      req.params.id,
-    ]);
+    if (!['approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Status verifikasi tidak valid.' });
+    }
+    await withTransaction(async (conn) => {
+      const [paymentRows] = await conn.execute('SELECT * FROM payments WHERE id = ? FOR UPDATE', [req.params.id]);
+      if (paymentRows.length === 0) {
+        const err = new Error('Pembayaran tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      const payment = paymentRows[0];
+      if (payment.verification_status !== 'pending') {
+        const err = new Error('Pembayaran ini sudah diverifikasi.');
+        err.status = 400;
+        throw err;
+      }
+      await conn.execute(
+        'UPDATE payments SET verification_status = ?, status = ?, verified_by = ? WHERE id = ?',
+        [status, status === 'approved' ? 'Pembayaran Berhasil' : 'Tidak Valid', req.user.uid, req.params.id]
+      );
+
+      if (payment.dues_id) {
+        const [duesRows] = await conn.execute('SELECT * FROM dues WHERE id = ? FOR UPDATE', [payment.dues_id]);
+        if (duesRows.length > 0) {
+          const dues = duesRows[0];
+          if (status === 'approved') {
+            const [approvedRows] = await conn.execute(
+              "SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE dues_id = ? AND verification_status = 'approved'",
+              [payment.dues_id]
+            );
+            const amountPaid = Math.min(Number(dues.amount), Number(approvedRows[0].total));
+            const paid = amountPaid >= Number(dues.amount);
+            await conn.execute(
+              'UPDATE dues SET amount_paid = ?, status = ?, payment_status = ?, paid_at = ? WHERE id = ?',
+              [amountPaid, paid ? 'paid' : 'partial', paid ? 'paid' : 'partial', paid ? new Date() : null, payment.dues_id]
+            );
+          } else {
+            await conn.execute(
+              "UPDATE dues SET payment_status = 'rejected', reject_reason = ? WHERE id = ?",
+              [payment.notes || 'Pembayaran tidak valid', payment.dues_id]
+            );
+          }
+        }
+      }
+    });
     res.json({ success: true });
   } catch (err) {
     next(err);

@@ -126,10 +126,10 @@ const InviteManagementPage = () => {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+        <h1 className="text-2xl sm:text-3xl font-semibold text-[#181A18] tracking-tight">
           Kelola Undangan Privat
         </h1>
-        <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
+        <p className="text-sm text-[#525652] mt-1 max-w-2xl leading-relaxed">
           Buat tautan undangan privat sekali pakai untuk mendaftarkan Admin maupun Pelatih secara tertutup.
         </p>
       </div>
@@ -137,13 +137,13 @@ const InviteManagementPage = () => {
       {/* Generate Section */}
       <Card>
         <div className="p-5 space-y-4">
-          <h3 className="font-bold text-slate-800 flex items-center gap-2">
-            <HiPlusCircle className="w-5 h-5 text-emerald-600" />
+          <h3 className="font-semibold text-[#181A18] flex items-center gap-2">
+            <HiPlusCircle className="w-5 h-5 text-[#163D2B]" />
             Buat Undangan Privat Baru
           </h3>
 
           {generateError && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+            <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] text-xs font-medium">
               {generateError}
             </div>
           )}
@@ -151,17 +151,17 @@ const InviteManagementPage = () => {
           <form onSubmit={handleGenerate} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-[#181A18] mb-1.5">
                   Role Akun
                 </label>
                 <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={() => setSelectedRole('admin')}
-                    className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
+                    className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                       selectedRole === 'admin'
-                        ? 'bg-slate-800 text-white border-slate-800'
-                        : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
+                        ? 'bg-[#181A18] text-white border-[#181A18]'
+                        : 'bg-white text-[#525652] border-[rgba(24,26,24,0.14)] hover:border-[rgba(24,26,24,0.28)]'
                     }`}
                   >
                     <HiShieldCheck className="w-4 h-4" />
@@ -170,10 +170,10 @@ const InviteManagementPage = () => {
                   <button
                     type="button"
                     onClick={() => setSelectedRole('coach')}
-                    className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
+                    className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                       selectedRole === 'coach'
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
+                        ? 'bg-[#163D2B] text-white border-[#163D2B]'
+                        : 'bg-white text-[#525652] border-[rgba(24,26,24,0.14)] hover:border-[rgba(24,26,24,0.28)]'
                     }`}
                   >
                     <HiAcademicCap className="w-4 h-4" />
@@ -183,13 +183,13 @@ const InviteManagementPage = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-[#181A18] mb-1.5">
                   Masa Berlaku
                 </label>
                 <select
                   value={expiresHours}
                   onChange={(e) => setExpiresHours(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 focus:outline-none focus:border-emerald-700"
+                  className="w-full px-3 py-2 bg-white border border-[rgba(24,26,24,0.14)] rounded-lg text-xs sm:text-sm font-medium text-[#181A18] focus:outline-none focus:border-[#163D2B]"
                 >
                   <option value={24}>24 Jam</option>
                   <option value={48}>48 Jam</option>
@@ -212,21 +212,21 @@ const InviteManagementPage = () => {
           </form>
 
           {createdInviteResult && (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
+            <div className="p-4 rounded-xl bg-[#EEF4F0] border border-[#BDD3C5] space-y-2 text-xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <p className="font-bold text-emerald-950 text-sm">
-                  ✓ Undangan Privat Dibuat ({createdInviteResult.role === 'coach' ? 'Pelatih' : 'Admin'})
+                <p className="font-semibold text-[#163D2B] text-sm">
+                  Undangan Privat Dibuat ({createdInviteResult.role === 'coach' ? 'Pelatih' : 'Admin'})
                 </p>
                 <button
                   type="button"
                   onClick={handleCopyFullMessage}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#163D2B] hover:bg-[#112F21] text-white font-semibold text-xs cursor-pointer transition-colors"
                 >
                   <HiClipboard className="w-3.5 h-3.5" />
-                  <span>{copiedMsgId ? 'Pesan Tersalin!' : 'Salin Undangan untuk WhatsApp'}</span>
+                  <span>{copiedMsgId ? 'Pesan Tersalin' : 'Salin Undangan untuk WhatsApp'}</span>
                 </button>
               </div>
-              <p className="font-mono text-[11px] text-slate-600 break-all bg-white/80 p-2 rounded border border-emerald-200">
+              <p className="font-mono text-[11px] text-[#525652] break-all bg-white p-2 rounded border border-[#BDD3C5]">
                 {getInviteUrl(createdInviteResult.code, createdInviteResult.role)}
               </p>
             </div>
@@ -237,18 +237,18 @@ const InviteManagementPage = () => {
       {/* Token List */}
       <Card>
         <div className="p-5">
-          <h3 className="font-bold text-slate-800 flex items-center gap-2 mb-4">
-            <HiClock className="w-5 h-5 text-slate-400" />
+          <h3 className="font-semibold text-[#181A18] flex items-center gap-2 mb-4">
+            <HiClock className="w-5 h-5 text-[#666B66]" />
             Riwayat Undangan
           </h3>
 
           {loading ? (
             <div className="flex items-center justify-center py-10">
-              <div className="w-8 h-8 border-3 border-emerald-200 border-t-emerald-600 rounded-full animate-spin" />
+              <div className="w-7 h-7 border-2 border-[#BDD3C5] border-t-[#163D2B] rounded-full animate-spin" />
             </div>
           ) : tokens.length === 0 ? (
             <div className="text-center py-10">
-              <p className="text-slate-400 text-sm">Belum ada undangan yang dibuat.</p>
+              <p className="text-[#525652] text-sm">Belum ada undangan yang dibuat.</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -259,28 +259,28 @@ const InviteManagementPage = () => {
                 return (
                   <div
                     key={token.id}
-                    className={`p-4 rounded-xl border transition-all ${
+                    className={`p-4 rounded-xl border transition-colors ${
                       isActive
-                        ? 'bg-white border-slate-200 hover:border-emerald-200 hover:shadow-sm'
-                        : 'bg-slate-50 border-slate-100'
+                        ? 'bg-white border-[rgba(24,26,24,0.09)] hover:border-[#BDD3C5]'
+                        : 'bg-[#F7F6F2] border-[rgba(24,26,24,0.07)]'
                     }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1 flex-wrap">
                           <Badge variant={status.variant}>{status.label}</Badge>
-                          <span className="text-xs font-bold text-slate-600 uppercase">
+                          <span className="text-xs font-medium text-[#525652]">
                             {token.role === 'coach' ? 'Pelatih' : 'Admin'}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-400 font-mono truncate">
+                        <p className="text-xs text-[#666B66] font-mono truncate">
                           {token.code}
                         </p>
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5 text-xs text-slate-400">
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5 text-xs font-mono tabular-nums text-[#666B66]">
                           <span>Dibuat: {formatDate(token.createdAt)}</span>
                           <span>Kadaluwarsa: {formatDate(token.expiresAt)}</span>
                           {token.isUsed && (
-                            <span className="text-emerald-600 font-medium">
+                            <span className="text-[#163D2B] font-medium">
                               Digunakan: {formatDate(token.usedAt)}
                             </span>
                           )}
@@ -292,12 +292,12 @@ const InviteManagementPage = () => {
                           {isActive && (
                             <button
                               onClick={() => handleCopy(token.code, token.id, token.role)}
-                              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors whitespace-nowrap"
+                              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-[#EEF4F0] text-[#163D2B] hover:bg-[#DCEAE1] transition-colors whitespace-nowrap"
                             >
                               {copiedId === token.id ? (
                                 <>
                                   <HiCheckCircle className="w-4 h-4" />
-                                  Tersalin!
+                                  Tersalin
                                 </>
                               ) : (
                                 <>
@@ -309,7 +309,7 @@ const InviteManagementPage = () => {
                           )}
                           <button
                             onClick={() => handleDeleteToken(token.id)}
-                            className="flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold bg-red-50 text-red-700 hover:bg-red-100 transition-colors whitespace-nowrap"
+                            className="flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-medium bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2] transition-colors whitespace-nowrap"
                             title="Hapus & Nonaktifkan Undangan"
                           >
                             <HiTrash className="w-4 h-4" />

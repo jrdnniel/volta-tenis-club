@@ -1,3 +1,5 @@
+import { createProofAccessUrl } from './privateProofs.js';
+
 export const parseJsonSafe = (str, fallback = null) => {
   if (!str) return fallback;
   if (typeof str === 'object') return str;
@@ -131,7 +133,7 @@ export const mapMemberPackage = (row) => {
     paymentMethod: row.payment_method || '',
     paymentBank: row.payment_bank || '',
     vaNumber: row.va_number || '',
-    proofUrl: row.proof_url || '',
+    proofUrl: createProofAccessUrl(row.proof_url || ''),
     status: row.status,
     paymentStatus: row.payment_status,
     purchaseDate: row.purchase_date,
@@ -174,7 +176,7 @@ export const mapDues = (row) => {
     paymentMethod: row.payment_method || '',
     paymentBank: row.payment_bank || '',
     vaNumber: row.va_number || '',
-    proofUrl: row.proof_url || '',
+    proofUrl: createProofAccessUrl(row.proof_url || ''),
     status: row.status,
     paymentStatus: row.payment_status,
     year: row.year,
@@ -198,7 +200,7 @@ export const mapPayment = (row) => {
     userId: row.user_id,
     amount: Number(row.amount ?? 0),
     paymentMethod: row.payment_method || '',
-    proofUrl: row.proof_url || '',
+    proofUrl: createProofAccessUrl(row.proof_url || ''),
     notes: row.notes || '',
     status: row.status || 'Menunggu Verifikasi',
     verificationStatus: row.verification_status,
@@ -218,6 +220,7 @@ export const mapBooking = (row) => {
     packageDocId: row.package_doc_id || null,
     packageId: row.package_id || null,
     packageName: row.package_name || '',
+    juniorGroupSessionId: row.junior_group_session_id || null,
     coachId: row.coach_id || '',
     coachName: row.coach_name || '',
     coachEmail: row.coach_email || '',

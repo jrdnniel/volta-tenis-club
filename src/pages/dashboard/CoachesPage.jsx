@@ -4,7 +4,7 @@ import { BOOKING_STATUS, DAYS_OF_WEEK } from '../../utils/constants';
 import { getAllCoaches, toggleUserActive, updateUserProfile } from '../../services/memberService';
 import { getAllBookings } from '../../services/bookingService';
 import { getCoachSchedule } from '../../services/coachService';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatDate } from '../../utils/formatters';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
@@ -18,12 +18,10 @@ import {
   HiEye,
   HiEyeSlash,
   HiArrowPath,
-  HiBanknotes,
   HiCalendarDays,
   HiClock,
   HiPencilSquare,
   HiCheck,
-  HiInformationCircle,
   HiMapPin,
   HiUser,
   HiChatBubbleLeftRight,
@@ -65,16 +63,15 @@ const CoachesPage = () => {
   const [allBookings, setAllBookings] = useState([]);
   const [loadingBookings, setLoadingBookings] = useState(true);
 
-  // Modal Atur Tarif & Profil
-  const [rateModalOpen, setRateModalOpen] = useState(false);
-  const [selectedCoachForRate, setSelectedCoachForRate] = useState(null);
-  const [rateForm, setRateForm] = useState({
-    hourlyRate: 150000,
+  // Modal edit profil pelatih
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [selectedCoachForProfile, setSelectedCoachForProfile] = useState(null);
+  const [profileForm, setProfileForm] = useState({
     specialty: '',
     bio: '',
     experienceYears: '',
   });
-  const [savingRate, setSavingRate] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
 
   // Modal Kontrol Jadwal Sesi Pelatih
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -132,41 +129,39 @@ const CoachesPage = () => {
     }
   };
 
-  // Buka modal atur tarif
-  const handleOpenRateModal = (coach) => {
-    setSelectedCoachForRate(coach);
-    setRateForm({
-      hourlyRate: coach.hourlyRate || 150000,
+  // Buka modal edit profil pelatih
+  const handleOpenProfileModal = (coach) => {
+    setSelectedCoachForProfile(coach);
+    setProfileForm({
       specialty: coach.specialty || '',
       bio: coach.bio || '',
       experienceYears: coach.experienceYears || '',
     });
-    setRateModalOpen(true);
+    setProfileModalOpen(true);
   };
 
-  // Simpan tarif & profil oleh Admin
-  const handleSaveRate = async (e) => {
+  // Simpan profil pelatih oleh Admin
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    if (!selectedCoachForRate) return;
+    if (!selectedCoachForProfile) return;
 
-    setSavingRate(true);
+    setSavingProfile(true);
     try {
-      await updateUserProfile(selectedCoachForRate.uid, {
-        hourlyRate: Number(rateForm.hourlyRate) || 0,
-        specialty: rateForm.specialty.trim(),
-        bio: rateForm.bio.trim(),
-        experienceYears: rateForm.experienceYears.trim(),
+      await updateUserProfile(selectedCoachForProfile.uid, {
+        specialty: profileForm.specialty.trim(),
+        bio: profileForm.bio.trim(),
+        experienceYears: profileForm.experienceYears.trim(),
       });
 
-      setSuccess(`Tarif dan profil pelatih ${selectedCoachForRate.displayName} berhasil diperbarui!`);
-      setRateModalOpen(false);
+      setSuccess(`Profil pelatih ${selectedCoachForProfile.displayName} berhasil diperbarui!`);
+      setProfileModalOpen(false);
       await fetchData();
       setTimeout(() => setSuccess(''), 4000);
     } catch (err) {
-      console.error('Error updating coach rate:', err);
-      setError('Gagal memperbarui tarif pelatih.');
+      console.error('Error updating coach profile:', err);
+      setError('Gagal memperbarui profil pelatih.');
     } finally {
-      setSavingRate(false);
+      setSavingProfile(false);
     }
   };
 
@@ -213,6 +208,14 @@ const CoachesPage = () => {
   // Derived state untuk modal jadwal pelatih yang dipilih
   const coachAllBookings = selectedCoachForSchedule ? getCoachBookings(selectedCoachForSchedule) : [];
   const todayStr = getTodayDateStr();
+  const coachAvailabilityGroups = DAYS_OF_WEEK
+    .map((day, dayIndex) => ({
+      day,
+      slots: coachAvailabilitySlots
+        .filter((slot) => Number(slot.dayOfWeek) === dayIndex)
+        .sort((a, b) => a.startTime.localeCompare(b.startTime)),
+    }))
+    .filter((group) => group.slots.length > 0);
 
   const countUpcoming = coachAllBookings.filter(
     (b) => b.status === BOOKING_STATUS.CONFIRMED || (!b.status && b.status !== BOOKING_STATUS.CANCELLED)
@@ -312,7 +315,7 @@ const CoachesPage = () => {
       {/* Current Coaches */}
       <div>
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold text-gray-900">Daftar Pelatih & Pengaturan Tarif</h2>
+          <h2 className="text-lg font-bold text-gray-900">Daftar Pelatih</h2>
         </div>
 
         {coaches.length === 0 ? (
@@ -323,7 +326,6 @@ const CoachesPage = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {coaches.map((coach) => {
-              const hourlyRate = coach.hourlyRate || 0;
               const specialty = coach.specialty || 'Spesialisasi belum diatur';
 
               return (
@@ -350,69 +352,53 @@ const CoachesPage = () => {
                         {specialty}
                       </p>
 
-                      {/* Display Tarif dari Admin */}
-                      <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl p-2.5 mb-2.5 flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                          <HiBanknotes className="w-4 h-4 text-emerald-700" />
-                          <span className="font-medium">Tarif Latihan:</span>
-                        </div>
-                        <span className="text-xs font-extrabold text-emerald-900">
-                          {hourlyRate > 0 ? `${formatCurrency(hourlyRate)} / jam` : 'Belum diatur'}
-                        </span>
-                      </div>
-
-                      {/* Live Status Jadwal Member */}
-                      <div className="bg-slate-50 border border-slate-200/90 rounded-xl p-2.5 mb-3 flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-1.5">
-                          <span className="relative flex h-2 w-2">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                          </span>
-                          <span className="text-slate-600 font-medium">Jadwal Member:</span>
+                      {/* Status Jadwal Member */}
+                      <div className="bg-[#F7F6F2] border border-[rgba(24,26,24,0.09)] rounded-lg p-2.5 mb-3 flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-[#163D2B]" />
+                          <span className="text-[#525652] font-medium">Jadwal member</span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded-md font-bold text-emerald-800 bg-emerald-100/80 text-[11px]">
-                            {getCoachActiveCount(coach)} Sesi Terjadwal
+                          <span className="px-2 py-0.5 rounded-md font-mono tabular-nums font-medium text-[#163D2B] bg-[#EEF4F0] text-xs">
+                            {getCoachActiveCount(coach)} sesi
                           </span>
                           {getCoachTodayCount(coach) > 0 && (
-                            <span className="px-2 py-0.5 rounded-md font-bold text-amber-800 bg-amber-100/90 text-[11px]">
-                              {getCoachTodayCount(coach)} Hari Ini
+                            <span className="px-2 py-0.5 rounded-md font-mono tabular-nums font-medium text-[#92400E] bg-[#FFFBEB] text-xs">
+                              {getCoachTodayCount(coach)} hari ini
                             </span>
                           )}
                         </div>
                       </div>
 
-                      <div className="space-y-1 text-xs text-slate-500 mb-3.5">
+                      <div className="space-y-1 text-xs text-[#666B66] mb-3.5">
                         <p className="flex items-center gap-1.5 truncate">
-                          <HiEnvelope className="w-3.5 h-3.5 text-slate-400" /> {coach.email}
+                          <HiEnvelope className="w-3.5 h-3.5 text-[#666B66]" /> {coach.email}
                         </p>
                         {coach.phone && (
-                          <p className="flex items-center gap-1.5 truncate">
-                            <HiPhone className="w-3.5 h-3.5 text-slate-400" /> {coach.phone}
+                          <p className="flex items-center gap-1.5 truncate font-mono tabular-nums">
+                            <HiPhone className="w-3.5 h-3.5 text-[#666B66]" /> {coach.phone}
                           </p>
                         )}
                       </div>
 
                       {/* Action Buttons */}
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-                        {/* Tombol Kontrol Jadwal Realtime */}
+                      <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[rgba(24,26,24,0.08)]">
                         <button
                           type="button"
                           onClick={() => handleOpenScheduleModal(coach)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-xs font-semibold shadow-2xs active:scale-95 transition-all"
+                          className="inline-flex items-center gap-1.5 px-3 h-8 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-xs font-medium active:scale-[0.98] transition-colors cursor-pointer"
                         >
                           <HiCalendarDays className="w-3.5 h-3.5" />
-                          <span>Cek Jadwal Realtime</span>
+                          <span>Cek Jadwal</span>
                         </button>
 
-                        {/* Tombol Atur Tarif */}
                         <button
                           type="button"
-                          onClick={() => handleOpenRateModal(coach)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-all"
+                          onClick={() => handleOpenProfileModal(coach)}
+                          className="inline-flex items-center gap-1.5 px-3 h-8 bg-[#F0EEE8] hover:bg-[#E4E1D8] text-[#181A18] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                         >
-                          <HiPencilSquare className="w-3.5 h-3.5 text-slate-500" />
-                          <span>Atur Tarif</span>
+                          <HiPencilSquare className="w-3.5 h-3.5 text-[#525652]" />
+                          <span>Edit Profil</span>
                         </button>
 
                         {/* Aktifkan / Nonaktifkan */}
@@ -439,58 +425,15 @@ const CoachesPage = () => {
       </div>
 
       {/* ========================================================
-          MODAL 1: ATUR HARGA TARIF & DETAIL PELATIH (ADMIN)
+          MODAL 1: EDIT PROFIL PELATIH (ADMIN)
           ======================================================== */}
       <Modal
-        isOpen={rateModalOpen}
-        onClose={() => setRateModalOpen(false)}
-        title={`Atur Tarif: ${selectedCoachForRate?.displayName || 'Pelatih'}`}
+        isOpen={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        title={`Edit Profil: ${selectedCoachForProfile?.displayName || 'Pelatih'}`}
         size="md"
       >
-        <form onSubmit={handleSaveRate} className="space-y-4">
-          <div className="p-3 bg-emerald-50/70 border border-emerald-100 rounded-xl flex items-start gap-2.5">
-            <HiInformationCircle className="w-5 h-5 text-emerald-700 flex-shrink-0 mt-0.5" />
-            <p className="text-xs text-emerald-900 leading-relaxed font-medium">
-              Tarif yang Admin tentukan di sini akan otomatis tampil pada kartu pelatih di halaman member dan menjadi acuan biaya sesi latihan.
-            </p>
-          </div>
-
-          {/* Input Tarif Per Jam */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Tarif Latihan Per Jam (Rupiah)
-            </label>
-            <div className="relative">
-              <span className="absolute left-3.5 top-2.5 text-sm font-bold text-slate-400 select-none">
-                Rp
-              </span>
-              <input
-                type="number"
-                min="0"
-                step="5000"
-                required
-                value={rateForm.hourlyRate}
-                onChange={(e) => setRateForm({ ...rateForm, hourlyRate: e.target.value })}
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700"
-                placeholder="150000"
-              />
-            </div>
-
-            {/* Quick Presets */}
-            <div className="flex gap-2 mt-2">
-              {[100000, 150000, 200000, 250000].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setRateForm({ ...rateForm, hourlyRate: preset })}
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition-colors"
-                >
-                  {formatCurrency(preset)}
-                </button>
-              ))}
-            </div>
-          </div>
-
+        <form onSubmit={handleSaveProfile} className="space-y-4">
           {/* Spesialisasi */}
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
@@ -498,8 +441,8 @@ const CoachesPage = () => {
             </label>
             <input
               type="text"
-              value={rateForm.specialty}
-              onChange={(e) => setRateForm({ ...rateForm, specialty: e.target.value })}
+              value={profileForm.specialty}
+              onChange={(e) => setProfileForm({ ...profileForm, specialty: e.target.value })}
               placeholder="Contoh: Servis Cepat & Voli, Junior Development"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 font-medium"
             />
@@ -512,8 +455,8 @@ const CoachesPage = () => {
             </label>
             <input
               type="text"
-              value={rateForm.experienceYears}
-              onChange={(e) => setRateForm({ ...rateForm, experienceYears: e.target.value })}
+              value={profileForm.experienceYears}
+              onChange={(e) => setProfileForm({ ...profileForm, experienceYears: e.target.value })}
               placeholder="Contoh: 5 Tahun / Sertifikasi ITF Level 1"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 font-medium"
             />
@@ -526,8 +469,8 @@ const CoachesPage = () => {
             </label>
             <textarea
               rows={3}
-              value={rateForm.bio}
-              onChange={(e) => setRateForm({ ...rateForm, bio: e.target.value })}
+              value={profileForm.bio}
+              onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
               placeholder="Jelaskan pengalaman atau fokus pelatihan..."
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 font-medium"
             />
@@ -536,18 +479,18 @@ const CoachesPage = () => {
           <div className="pt-3 flex justify-end gap-2.5">
             <button
               type="button"
-              onClick={() => setRateModalOpen(false)}
+              onClick={() => setProfileModalOpen(false)}
               className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={savingRate}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition-all disabled:opacity-50"
+              disabled={savingProfile}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50"
             >
-              {savingRate ? <Spinner size="sm" /> : <HiCheck className="w-4 h-4" />}
-              <span>{savingRate ? 'Menyimpan...' : 'Simpan Tarif & Profil'}</span>
+              {savingProfile ? <Spinner size="sm" /> : <HiCheck className="w-4 h-4" />}
+              <span>{savingProfile ? 'Menyimpan' : 'Simpan Profil'}</span>
             </button>
           </div>
         </form>
@@ -574,49 +517,49 @@ const CoachesPage = () => {
               />
               <div>
                 <div className="flex items-center gap-2">
-                  <p className="text-sm font-bold text-slate-900">{selectedCoachForSchedule?.displayName}</p>
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Live Realtime
+                  <p className="text-sm font-medium text-[#181A18]">{selectedCoachForSchedule?.displayName}</p>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#163D2B] bg-[#EEF4F0] px-2 py-0.5 rounded-md border border-[#BDD3C5]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#163D2B]" />
+                    Sinkronisasi otomatis
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">{selectedCoachForSchedule?.email}</p>
+                <p className="text-xs text-[#666B66]">{selectedCoachForSchedule?.email}</p>
               </div>
             </div>
 
             {/* Quick Metrics */}
             <div className="flex items-center gap-2 self-start sm:self-auto">
-              <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-center shadow-2xs">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Aktif</span>
-                <span className="text-sm font-bold text-emerald-800">{countUpcoming} Sesi</span>
+              <div className="px-3 py-1.5 bg-white border border-[rgba(24,26,24,0.09)] rounded-lg text-center">
+                <span className="text-xs font-medium text-[#666B66] block">Aktif</span>
+                <span className="text-sm font-mono tabular-nums font-semibold text-[#163D2B]">{countUpcoming} sesi</span>
               </div>
-              <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-center shadow-2xs">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Hari Ini</span>
-                <span className={`text-sm font-bold ${countToday > 0 ? 'text-amber-700' : 'text-slate-600'}`}>
-                  {countToday} Sesi
+              <div className="px-3 py-1.5 bg-white border border-[rgba(24,26,24,0.09)] rounded-lg text-center">
+                <span className="text-xs font-medium text-[#666B66] block">Hari ini</span>
+                <span className={`text-sm font-mono tabular-nums font-semibold ${countToday > 0 ? 'text-[#92400E]' : 'text-[#525652]'}`}>
+                  {countToday} sesi
                 </span>
               </div>
-              <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-center shadow-2xs">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Selesai</span>
-                <span className="text-sm font-bold text-slate-700">{countCompleted} Sesi</span>
+              <div className="px-3 py-1.5 bg-white border border-[rgba(24,26,24,0.09)] rounded-lg text-center">
+                <span className="text-xs font-medium text-[#666B66] block">Selesai</span>
+                <span className="text-sm font-mono tabular-nums font-semibold text-[#181A18]">{countCompleted} sesi</span>
               </div>
             </div>
           </div>
 
           {/* Filter Tabs */}
-          <div className="flex items-center gap-1.5 border-b border-slate-200 pb-2 overflow-x-auto text-xs">
+          <div className="flex items-center gap-1.5 border-b border-[rgba(24,26,24,0.08)] pb-2 overflow-x-auto text-xs">
             <button
               type="button"
               onClick={() => setScheduleFilter('upcoming')}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+              className={`px-3 h-8 rounded-lg font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                 scheduleFilter === 'upcoming'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  ? 'bg-[#163D2B] text-white'
+                  : 'bg-[#F0EEE8] hover:bg-[#E4E1D8] text-[#525652]'
               }`}
             >
-              <span>Belum Selesai (Aktif)</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                scheduleFilter === 'upcoming' ? 'bg-emerald-900 text-emerald-100' : 'bg-slate-200 text-slate-700'
+              <span>Belum selesai (aktif)</span>
+              <span className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-xs ${
+                scheduleFilter === 'upcoming' ? 'bg-white/15 text-white' : 'bg-white text-[#181A18]'
               }`}>
                 {countUpcoming}
               </span>
@@ -625,15 +568,15 @@ const CoachesPage = () => {
             <button
               type="button"
               onClick={() => setScheduleFilter('today')}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+              className={`px-3 h-8 rounded-lg font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                 scheduleFilter === 'today'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  ? 'bg-[#163D2B] text-white'
+                  : 'bg-[#F0EEE8] hover:bg-[#E4E1D8] text-[#525652]'
               }`}
             >
-              <span>Hari Ini</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                scheduleFilter === 'today' ? 'bg-emerald-900 text-emerald-100' : 'bg-slate-200 text-slate-700'
+              <span>Hari ini</span>
+              <span className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-xs ${
+                scheduleFilter === 'today' ? 'bg-white/15 text-white' : 'bg-white text-[#181A18]'
               }`}>
                 {countToday}
               </span>
@@ -642,15 +585,15 @@ const CoachesPage = () => {
             <button
               type="button"
               onClick={() => setScheduleFilter('completed')}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+              className={`px-3 h-8 rounded-lg font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                 scheduleFilter === 'completed'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  ? 'bg-[#163D2B] text-white'
+                  : 'bg-[#F0EEE8] hover:bg-[#E4E1D8] text-[#525652]'
               }`}
             >
-              <span>Riwayat Selesai</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                scheduleFilter === 'completed' ? 'bg-emerald-900 text-emerald-100' : 'bg-slate-200 text-slate-700'
+              <span>Riwayat selesai</span>
+              <span className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-xs ${
+                scheduleFilter === 'completed' ? 'bg-white/15 text-white' : 'bg-white text-[#181A18]'
               }`}>
                 {countCompleted}
               </span>
@@ -659,15 +602,15 @@ const CoachesPage = () => {
             <button
               type="button"
               onClick={() => setScheduleFilter('all')}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+              className={`px-3 h-8 rounded-lg font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                 scheduleFilter === 'all'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  ? 'bg-[#163D2B] text-white'
+                  : 'bg-[#F0EEE8] hover:bg-[#E4E1D8] text-[#525652]'
               }`}
             >
-              <span>Semua Status</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                scheduleFilter === 'all' ? 'bg-emerald-900 text-emerald-100' : 'bg-slate-200 text-slate-700'
+              <span>Semua status</span>
+              <span className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-xs ${
+                scheduleFilter === 'all' ? 'bg-white/15 text-white' : 'bg-white text-[#181A18]'
               }`}>
                 {coachAllBookings.length}
               </span>
@@ -712,23 +655,23 @@ const CoachesPage = () => {
                     className={`p-4 rounded-xl border transition-all ${
                       isToday
                         ? 'bg-amber-50/20 border-amber-200/90 shadow-2xs'
-                        : 'bg-white border-slate-200/90 hover:border-emerald-600/40'
+                        : 'bg-white border-[rgba(24,26,24,0.09)] hover:border-[#BDD3C5]'
                     }`}
                   >
                     {/* Header: Waktu & Status */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[rgba(24,26,24,0.08)]">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 text-xs font-bold border border-emerald-100">
-                          <HiClock className="w-3.5 h-3.5 text-emerald-700" />
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EEF4F0] text-[#163D2B] text-xs font-mono font-medium tabular-nums border border-[#BDD3C5]">
+                          <HiClock className="w-3.5 h-3.5 text-[#163D2B]" />
                           <span>{b.startTime} - {b.endTime} WIB</span>
                         </span>
 
-                        <span className="text-xs font-bold text-slate-800">
+                        <span className="text-xs font-semibold text-[#181A18]">
                           {formatIndoDayDate(b.date)}
                         </span>
 
                         {isToday && (
-                          <span className="px-2 py-0.5 rounded-md bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                          <span className="px-2 py-0.5 rounded bg-[#92400E] text-white text-[11px] font-medium">
                             Hari Ini
                           </span>
                         )}
@@ -737,15 +680,15 @@ const CoachesPage = () => {
                       {/* Status Sesi */}
                       <div>
                         {b.status === BOOKING_STATUS.CONFIRMED || (!b.status && b.status !== BOOKING_STATUS.CANCELLED) ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-900 border border-amber-200">
+                          <span className="px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#FFFBEB] text-[#92400E] border border-[#E5CFA0]">
                             Belum Selesai (Aktif)
                           </span>
                         ) : b.status === BOOKING_STATUS.COMPLETED || b.status === BOOKING_STATUS.COMPLETED_BY_COACH ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          <span className="px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#EEF4F0] text-[#163D2B] border border-[#BDD3C5]">
                             Selesai
                           </span>
                         ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-200">
+                          <span className="px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]">
                             Dibatalkan
                           </span>
                         )}
@@ -755,7 +698,7 @@ const CoachesPage = () => {
                     {/* Body: Lapangan & Member */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 text-xs">
                       {/* Kolom Lapangan */}
-                      <div className="p-2.5 bg-slate-50/80 rounded-lg border border-slate-100 space-y-1">
+                      <div className="p-2.5 bg-[#F7F6F2] rounded-lg border border-[rgba(24,26,24,0.08)] space-y-1">
                         <div className="flex items-center justify-between gap-1">
                           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                             Lapangan Latihan
@@ -826,23 +769,43 @@ const CoachesPage = () => {
           )}
 
           {/* Jadwal Ketersediaan Mingguan Pelatih (coach_schedules) */}
-          <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
-            <p className="text-xs font-bold text-emerald-950">
-              Slot Ketersediaan Mingguan Aktif ({coachAvailabilitySlots.length} slot)
-            </p>
+          <div className="p-4 sm:p-5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-sm font-bold text-emerald-950">Ketersediaan Mingguan</p>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Rentang jam aktif berdasarkan hari.
+                </p>
+              </div>
+              <span className="w-fit rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 border border-emerald-200">
+                {coachAvailabilitySlots.length} slot aktif
+              </span>
+            </div>
             {coachAvailabilitySlots.length === 0 ? (
-              <p className="text-[11px] text-slate-600">
+              <p className="rounded-lg border border-emerald-100 bg-white/80 p-3 text-xs leading-relaxed text-slate-600">
                 Pelatih belum menambahkan pembatasan jam mingguan khusus (tersedia mengikuti jam operasional basecamp).
               </p>
             ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {coachAvailabilitySlots.map((slot) => (
-                  <span
-                    key={slot.id}
-                    className="px-2 py-0.5 rounded-md bg-white border border-emerald-300 text-[11px] font-semibold text-emerald-900"
-                  >
-                    {DAYS_OF_WEEK[Number(slot.dayOfWeek)] || `Hari ${slot.dayOfWeek}`}: {slot.startTime}-{slot.endTime}
-                  </span>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {coachAvailabilityGroups.map(({ day, slots }) => (
+                  <div key={day} className="space-y-2 rounded-lg border border-emerald-100 bg-white/80 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-800">{day}</p>
+                      <span className="text-[10px] font-medium text-slate-500">
+                        {slots.length} slot
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {slots.map((slot) => (
+                        <span
+                          key={slot.id}
+                          className="rounded-md border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-medium text-emerald-900"
+                        >
+                          {slot.startTime} - {slot.endTime}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}

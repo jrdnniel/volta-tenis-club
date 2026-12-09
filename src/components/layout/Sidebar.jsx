@@ -13,16 +13,20 @@ import {
   HiDocumentText,
   HiChatBubbleLeftRight,
   HiSquare3Stack3D,
+  HiClock,
+  HiArrowUpRight,
+  HiPhoto,
 } from 'react-icons/hi2';
 import { useAuth } from '../../contexts/AuthContext';
 import { ROLES } from '../../utils/constants';
 import Avatar from '../common/Avatar';
+import BrandMark from '../common/BrandMark';
 
 const Sidebar = ({ isOpen, onClose }) => {
   const { userProfile } = useAuth();
   const role = userProfile?.role;
 
-  // MENU TERPISAH PER ROLE
+  // Menu per role
   const adminMenuSections = [
     {
       title: 'Utama',
@@ -42,14 +46,21 @@ const Sidebar = ({ isOpen, onClose }) => {
       title: 'Jadwal & Pelatihan',
       items: [
         { label: 'Semua Sesi Latihan', icon: HiCalendarDays, path: '/dashboard/all-bookings' },
+        { label: 'Jadwal Operasional', icon: HiClock, path: '/dashboard/courts' },
         { label: 'Rate Card Resmi', icon: HiDocumentText, path: '/dashboard/rate-card' },
         { label: 'Paket Pelatihan', icon: HiSquare3Stack3D, path: '/dashboard/packages' },
       ],
     },
     {
+      title: 'Konten Website',
+      items: [
+        { label: 'Konten Landing Page', icon: HiPhoto, path: '/dashboard/landing-content' },
+      ],
+    },
+    {
       title: 'Keuangan',
       items: [
-        { label: 'Iuran & Tagihan', icon: HiBanknotes, path: '/dashboard/dues' },
+        { label: 'Pembayaran', icon: HiBanknotes, path: '/dashboard/dues' },
       ],
     },
     {
@@ -101,7 +112,7 @@ const Sidebar = ({ isOpen, onClose }) => {
     {
       title: 'Keuangan',
       items: [
-        { label: 'Iuran Saya', icon: HiBanknotes, path: '/dashboard/my-dues' },
+        { label: 'Pembayaran', icon: HiBanknotes, path: '/dashboard/my-dues' },
       ],
     },
     {
@@ -130,20 +141,20 @@ const Sidebar = ({ isOpen, onClose }) => {
       ? coachMenuSections
       : memberMenuSections;
 
-  const roleConfig = {
-    [ROLES.ADMIN]: { label: 'Administrator', color: 'bg-clay-600', textColor: 'text-white' },
-    [ROLES.COACH]: { label: 'Pelatih', color: 'bg-court-700', textColor: 'text-white' },
-    [ROLES.MEMBER]: { label: 'Member', color: 'bg-emerald-700', textColor: 'text-white' },
+  const roleLabels = {
+    [ROLES.ADMIN]: 'Administrator',
+    [ROLES.COACH]: 'Pelatih',
+    [ROLES.MEMBER]: 'Member',
   };
 
-  const currentRoleConfig = roleConfig[role] || roleConfig[ROLES.MEMBER];
+  const roleLabel = roleLabels[role] || roleLabels[ROLES.MEMBER];
 
   return (
     <>
       {/* Overlay */}
       {isOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs z-40 lg:hidden"
+          className="fixed inset-0 bg-[#181A18]/35 z-40 lg:hidden"
           onClick={onClose}
         />
       )}
@@ -151,58 +162,53 @@ const Sidebar = ({ isOpen, onClose }) => {
       {/* Sidebar */}
       <aside
         className={`
-          fixed top-0 left-0 z-50 h-full w-64 bg-white border-r border-slate-200
-          transform transition-transform duration-200 ease-out
-          lg:translate-x-0 lg:static lg:z-auto
+          fixed top-0 left-0 z-50 h-full w-64 bg-white border-r border-[rgba(24,26,24,0.09)]
+          transform transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]
+          lg:translate-x-0 lg:static lg:z-auto flex flex-col shrink-0
           ${isOpen ? 'translate-x-0' : '-translate-x-full'}
         `}
       >
         {/* Mobile header */}
-        <div className="flex items-center justify-between h-16 px-4 border-b border-slate-200 lg:hidden">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 bg-[#163D2B] rounded-lg flex items-center justify-center">
-              <span className="text-white font-bold text-sm">V</span>
-            </div>
-            <span className="font-bold text-slate-900 tracking-tight">VOLTA</span>
-          </div>
-          <button onClick={onClose} className="p-2 rounded-lg text-slate-400 hover:bg-slate-100 transition-colors">
-            <HiXMark className="w-5 h-5" />
+        <div className="flex items-center justify-between h-16 px-4 border-b border-[rgba(24,26,24,0.09)] lg:hidden shrink-0">
+          <BrandMark size="sm" showSubtitle={false} />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup menu"
+            className="w-8 h-8 rounded-lg text-[#666B66] hover:text-[#181A18] hover:bg-[#F0EEE8] flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <HiXMark className="w-4 h-4" />
           </button>
         </div>
 
         {/* User Profile Card */}
-        <div className="px-5 pt-5 pb-3 lg:pt-6 border-b border-slate-100">
+        <div className="px-4 py-4 border-b border-[rgba(24,26,24,0.08)] shrink-0">
           <div className="flex items-center gap-3">
             <Avatar
               src={userProfile?.photoURL}
               name={userProfile?.displayName}
               size="md"
-              className="flex-shrink-0"
+              className="shrink-0"
             />
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 mb-0.5">
-                <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider ${currentRoleConfig.color} ${currentRoleConfig.textColor}`}>
-                  {currentRoleConfig.label}
-                </span>
-              </div>
-              <p className="text-sm font-semibold text-slate-800 truncate leading-tight">
+              <p className="text-sm font-medium text-[#181A18] truncate leading-snug">
                 {userProfile?.displayName || 'User'}
               </p>
-              <p className="text-xs text-slate-400 truncate mt-0.5">
-                {userProfile?.email}
+              <p className="text-xs text-[#666B66] truncate mt-0.5">
+                {roleLabel}
               </p>
             </div>
           </div>
         </div>
 
         {/* Menu Sections */}
-        <nav className="px-3 pb-4 overflow-y-auto h-[calc(100%-10rem)] lg:h-[calc(100%-8rem)]">
+        <nav className="px-3 pb-6 overflow-y-auto flex-1">
           {menuSections.map((section) => (
-            <div key={section.title} className="mt-5">
-              <p className="px-3 mb-2 text-xs font-semibold text-slate-400 uppercase tracking-wider">
+            <div key={section.title} className="mt-6 first:mt-4">
+              <p className="px-3 mb-2 text-xs font-medium text-[#666B66]">
                 {section.title}
               </p>
-              <div className="space-y-0.5">
+              <div className="space-y-1">
                 {section.items.map((item) =>
                   item.isExternal ? (
                     <a
@@ -211,15 +217,13 @@ const Sidebar = ({ isOpen, onClose }) => {
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={onClose}
-                      className="flex items-center justify-between px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors text-slate-600 hover:bg-emerald-50 hover:text-emerald-900"
+                      className="flex items-center justify-between h-9 px-3 rounded-lg text-sm font-normal transition-colors text-[#525652] hover:bg-[#F0EEE8] hover:text-[#181A18]"
                     >
-                      <div className="flex items-center gap-2.5">
-                        <item.icon className="w-4 h-4 flex-shrink-0 text-emerald-700" />
-                        <span>{item.label}</span>
-                      </div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">
-                        WhatsApp
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <item.icon className="w-4 h-4 shrink-0 text-[#666B66]" />
+                        <span className="truncate">{item.label}</span>
                       </span>
+                      <HiArrowUpRight className="w-3.5 h-3.5 text-[#666B66] shrink-0" />
                     </a>
                   ) : (
                     <NavLink
@@ -228,19 +232,23 @@ const Sidebar = ({ isOpen, onClose }) => {
                       end={item.end}
                       onClick={onClose}
                       className={({ isActive }) =>
-                        `flex items-center justify-between px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
+                        `flex items-center h-9 px-3 rounded-lg text-sm transition-colors ${
                           isActive
-                            ? role === ROLES.ADMIN
-                              ? 'bg-clay-50 text-clay-700 font-semibold'
-                              : 'bg-emerald-50 text-emerald-800 font-semibold'
-                            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                            ? 'bg-[#EDF3EF] text-[#163D2B] font-medium'
+                            : 'text-[#525652] font-normal hover:bg-[#F0EEE8] hover:text-[#181A18]'
                         }`
                       }
                     >
-                      <div className="flex items-center gap-2.5">
-                        <item.icon className="w-4 h-4 flex-shrink-0" />
-                        <span>{item.label}</span>
-                      </div>
+                      {({ isActive }) => (
+                        <span className="flex items-center gap-2.5 min-w-0 w-full">
+                          <item.icon
+                            className={`w-4 h-4 shrink-0 ${
+                              isActive ? 'text-[#163D2B]' : 'text-[#666B66]'
+                            }`}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                      )}
                     </NavLink>
                   )
                 )}

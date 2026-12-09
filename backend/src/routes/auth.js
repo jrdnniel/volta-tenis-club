@@ -7,10 +7,26 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { query, withTransaction } from '../config/db.js';
 import { requireAuth, signToken } from '../middleware/auth.js';
+import { createRateLimit } from '../middleware/rateLimit.js';
 import { mapUser, parseJsonSafe } from '../utils/mappers.js';
 import { generateOtpCode, normalizeWhatsappNumber, sendOtpCode } from '../utils/otpDelivery.js';
 
 const router = express.Router();
+const otpRequestLimit = createRateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 3,
+  message: 'Terlalu banyak permintaan OTP. Coba lagi setelah 15 menit.',
+});
+const otpVerifyLimit = createRateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Terlalu banyak percobaan OTP. Coba lagi setelah 15 menit.',
+});
+const loginLimit = createRateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Terlalu banyak percobaan masuk. Coba lagi setelah 15 menit.',
+});
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadDir = path.resolve(__dirname, '../../uploads/avatars');
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -84,18 +100,18 @@ const validatePrivateInvite = async ({ conn = null, inviteToken, email }) => {
   const [invRows] = await exec(sql, [inviteToken, inviteToken]);
 
   if (invRows.length === 0) {
-    const err = new Error('Token undangan tidak ditemukan.');
+    const err = new Error('Tautan undangan tidak valid atau telah kedaluwarsa. Silakan hubungi Admin Volta Tennis Club.');
     err.status = 400;
     throw err;
   }
   const inviteRow = invRows[0];
   if (inviteRow.is_used) {
-    const err = new Error('Tautan undangan sudah pernah digunakan.');
+    const err = new Error('Tautan undangan tidak valid atau telah kedaluwarsa. Silakan hubungi Admin Volta Tennis Club.');
     err.status = 400;
     throw err;
   }
   if (inviteRow.expires_at && new Date(inviteRow.expires_at) < new Date()) {
-    const err = new Error('Tautan undangan telah kedaluwarsa.');
+    const err = new Error('Tautan undangan tidak valid atau telah kedaluwarsa. Silakan hubungi Admin Volta Tennis Club.');
     err.status = 400;
     throw err;
   }
@@ -129,6 +145,11 @@ router.post('/admin-setup', async (req, res, next) => {
     const finalEmail = (email || '').trim().toLowerCase();
 
     const expectedKey = process.env.ADMIN_SETUP_KEY || '';
+    if (expectedKey.length < 32) {
+      return res.status(503).json({
+        error: 'Setup Admin dinonaktifkan karena ADMIN_SETUP_KEY belum dikonfigurasi dengan aman.',
+      });
+    }
     if (expectedKey && !isSafeEqual(String(setupKey).trim(), expectedKey)) {
       return res.status(403).json({
         error: 'Kode Otorisasi Server tidak valid. Hanya pemilik server yang berhak mendaftarkan Admin pertama.',
@@ -178,7 +199,7 @@ router.post('/admin-setup', async (req, res, next) => {
   }
 });
 
-router.post('/register/request-otp', async (req, res, next) => {
+router.post('/register/request-otp', otpRequestLimit, async (req, res, next) => {
   try {
     const {
       email,
@@ -264,11 +285,11 @@ router.post('/register/request-otp', async (req, res, next) => {
   }
 });
 
-router.post('/register/verify-otp', async (req, res, next) => {
+router.post('/register/verify-otp', otpVerifyLimit, async (req, res, next) => {
   try {
     const { otpId, target, email, phone, channel = 'email', otpCode } = req.body || {};
     const trimmedCode = String(otpCode || '').trim();
-    if (!trimmedCode || trimmedCode.length !== 6) {
+    if (!/^\d{6}$/.test(trimmedCode)) {
       return res.status(400).json({ error: 'Kode OTP harus terdiri dari 6 digit angka.' });
     }
 
@@ -303,10 +324,10 @@ router.post('/register/verify-otp', async (req, res, next) => {
 
       const otpRow = otpRows[0];
       if (!otpRow.is_not_expired || Number(otpRow.attempts) >= 5 || String(otpRow.otp_code) !== trimmedCode) {
-        await conn.execute('UPDATE otp_verifications SET attempts = attempts + 1 WHERE id = ?', [otpRow.id]);
-        const err = new Error('Kode OTP tidak sesuai atau telah kedaluwarsa (batas waktu 5 menit).');
-        err.status = 400;
-        throw err;
+        if (Number(otpRow.attempts) < 5) {
+          await conn.execute('UPDATE otp_verifications SET attempts = attempts + 1 WHERE id = ?', [otpRow.id]);
+        }
+        return { otpInvalid: true };
       }
 
       const payload = parseJsonSafe(otpRow.payload_json, null);
@@ -381,6 +402,9 @@ router.post('/register/verify-otp', async (req, res, next) => {
       return created[0];
     });
 
+    if (result.otpInvalid) {
+      return res.status(400).json({ error: 'Kode OTP tidak sesuai atau telah kedaluwarsa (batas waktu 5 menit).' });
+    }
     const token = signToken(result);
     res.status(201).json({ token, user: mapUser(result) });
   } catch (err) {
@@ -388,7 +412,7 @@ router.post('/register/verify-otp', async (req, res, next) => {
   }
 });
 
-router.post('/forgot-password/request-otp', async (req, res, next) => {
+router.post('/forgot-password/request-otp', otpRequestLimit, async (req, res, next) => {
   try {
     const { identifier, email, phone, channel } = req.body || {};
     const rawIdentifier = String(identifier || email || phone || '').trim();
@@ -450,12 +474,12 @@ router.post('/forgot-password/request-otp', async (req, res, next) => {
   }
 });
 
-router.post('/forgot-password/reset', async (req, res, next) => {
+router.post('/forgot-password/reset', otpVerifyLimit, async (req, res, next) => {
   try {
     const { otpId, target, identifier, otpCode, newPassword, confirmPassword } = req.body || {};
     const trimmedCode = String(otpCode || '').trim();
 
-    if (!trimmedCode || !newPassword) {
+    if (!/^\d{6}$/.test(trimmedCode) || !newPassword) {
       return res.status(400).json({ error: 'Kode OTP dan kata sandi baru wajib diisi.' });
     }
     if (String(newPassword).length < 6) {
@@ -471,7 +495,7 @@ router.post('/forgot-password/reset', async (req, res, next) => {
         ? String(identifier).trim().toLowerCase()
         : normalizeWhatsappNumber(identifier || ''));
 
-    await withTransaction(async (conn) => {
+    const resetResult = await withTransaction(async (conn) => {
       let otpRows;
       if (otpId) {
         [otpRows] = await conn.execute(
@@ -499,10 +523,10 @@ router.post('/forgot-password/reset', async (req, res, next) => {
 
       const otpRow = otpRows[0];
       if (!otpRow.is_not_expired || Number(otpRow.attempts) >= 5 || String(otpRow.otp_code) !== trimmedCode) {
-        await conn.execute('UPDATE otp_verifications SET attempts = attempts + 1 WHERE id = ?', [otpRow.id]);
-        const err = new Error('Kode OTP salah/kedaluwarsa (5 menit) atau konfirmasi sandi tidak cocok.');
-        err.status = 400;
-        throw err;
+        if (Number(otpRow.attempts) < 5) {
+          await conn.execute('UPDATE otp_verifications SET attempts = attempts + 1 WHERE id = ?', [otpRow.id]);
+        }
+        return { otpInvalid: true };
       }
 
       const payload = parseJsonSafe(otpRow.payload_json, {});
@@ -515,7 +539,12 @@ router.post('/forgot-password/reset', async (req, res, next) => {
       const passwordHash = await bcrypt.hash(newPassword, 10);
       await conn.execute('UPDATE users SET password_hash = ? WHERE uid = ?', [passwordHash, payload.uid]);
       await conn.execute('UPDATE otp_verifications SET is_verified = 1, verified_at = NOW() WHERE id = ?', [otpRow.id]);
+      return { otpInvalid: false };
     });
+
+    if (resetResult.otpInvalid) {
+      return res.status(400).json({ error: 'Kode OTP salah/kedaluwarsa (5 menit) atau konfirmasi sandi tidak cocok.' });
+    }
 
     res.json({
       success: true,
@@ -528,24 +557,49 @@ router.post('/forgot-password/reset', async (req, res, next) => {
 
 router.post('/register', async (req, res, next) => {
   try {
-    const { email, password, displayName, name, phone = '', inviteToken } = req.body || {};
+    const {
+      email,
+      password,
+      confirmPassword,
+      displayName,
+      name,
+      phone = '',
+      inviteToken,
+      specialty = '',
+      experienceYears = '',
+    } = req.body || {};
     const finalEmail = (email || '').trim().toLowerCase();
     const finalName = (displayName || name || '').trim();
 
-    if (inviteToken) {
-      return res.status(403).json({
-        error: 'Pendaftaran Admin dan Pelatih wajib melalui verifikasi kode OTP 6 digit pada halaman undangan resmi.',
+    if (!inviteToken) {
+      return res.status(400).json({
+        error: 'Pendaftaran member wajib melalui verifikasi OTP.',
+        code: 'auth/otp-required',
       });
     }
 
     if (!finalEmail || !password) {
       return res.status(400).json({ error: 'Email dan kata sandi wajib diisi.' });
     }
+    if (confirmPassword !== undefined && String(password) !== String(confirmPassword)) {
+      return res.status(400).json({ error: 'Konfirmasi kata sandi tidak cocok.' });
+    }
     if (String(password).length < 6) {
       return res.status(400).json({ error: 'Kata sandi minimal 6 karakter.', code: 'auth/weak-password' });
     }
 
     const result = await withTransaction(async (conn) => {
+      let inviteRow = null;
+      let assignedRole = 'member';
+      if (inviteToken) {
+        inviteRow = await validatePrivateInvite({
+          conn,
+          inviteToken,
+          email: finalEmail,
+        });
+        assignedRole = inviteRow.role === 'admin' || inviteRow.role === 'coach' ? inviteRow.role : 'member';
+      }
+
       const [existing] = await conn.execute('SELECT uid FROM users WHERE email = ? LIMIT 1', [finalEmail]);
       if (existing.length > 0) {
         const err = new Error('Email sudah terdaftar. Silakan gunakan email lain atau langsung masuk.');
@@ -554,16 +608,43 @@ router.post('/register', async (req, res, next) => {
         throw err;
       }
 
-      const assignedRole = 'member';
       const uid = crypto.randomUUID();
       const passwordHash = await bcrypt.hash(password, 10);
-      const membershipType = 'basic';
+      const membershipType = assignedRole === 'admin' ? 'admin' : assignedRole === 'coach' ? 'coach' : 'basic';
 
       await conn.execute(
-        `INSERT INTO users (uid, email, password_hash, display_name, phone, address, photo_url, role, is_active, membership_type)
-         VALUES (?, ?, ?, ?, ?, '', '', ?, 1, ?)`,
-        [uid, finalEmail, passwordHash, finalName, phone || '', assignedRole, membershipType]
+        `INSERT INTO users (uid, email, password_hash, display_name, phone, address, photo_url, role, is_active, membership_type, specialty, experience_years, saldo)
+         VALUES (?, ?, ?, ?, ?, '', '', ?, 1, ?, ?, ?, 0)`,
+        [
+          uid,
+          finalEmail,
+          passwordHash,
+          finalName,
+          phone || '',
+          assignedRole,
+          membershipType,
+          String(specialty || '').trim(),
+          String(experienceYears || '').trim(),
+        ]
       );
+
+      if (inviteRow) {
+        await conn.execute(
+          'UPDATE invite_tokens SET is_used = 1, used_by = ?, used_at = NOW() WHERE id = ?',
+          [uid, inviteRow.id]
+        );
+
+        await conn.execute(
+          `INSERT INTO notifications (id, type, title, message, target_role, is_read, metadata_json)
+           VALUES (?, 'PRIVILEGED_ACCOUNT_ACTIVATED', ?, ?, 'admin', 0, ?)`,
+          [
+            crypto.randomUUID(),
+            `Akun ${assignedRole === 'coach' ? 'Pelatih' : 'Admin'} Resmi Diaktifkan`,
+            `${finalName || finalEmail} telah mengaktifkan akun ${assignedRole === 'coach' ? 'Pelatih' : 'Administrator'} melalui tautan undangan privat.`,
+            JSON.stringify({ uid, role: assignedRole, link: assignedRole === 'coach' ? '/dashboard/coaches' : '/dashboard/invites' }),
+          ]
+        );
+      }
 
       const [created] = await conn.execute('SELECT * FROM users WHERE uid = ?', [uid]);
       return created[0];
@@ -576,7 +657,7 @@ router.post('/register', async (req, res, next) => {
   }
 });
 
-router.post('/login', async (req, res, next) => {
+router.post('/login', loginLimit, async (req, res, next) => {
   try {
     const { identifier, email, phone, password } = req.body || {};
     const rawIdentifier = String(identifier || email || phone || '').trim();

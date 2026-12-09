@@ -6,7 +6,8 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { query, withTransaction } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { mapMemberPackage, toMysqlDatetime } from '../utils/mappers.js';
+import { mapMemberPackage, parseJsonSafe, toMysqlDatetime } from '../utils/mappers.js';
+import { createProofAccessUrl, verifyProofReference } from '../utils/privateProofs.js';
 
 const router = express.Router();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -40,7 +41,7 @@ router.post('/upload-proof', requireAuth, uploadProof.single('proof'), async (re
     if (!req.file) {
       return res.status(400).json({ error: 'File bukti transfer tidak ditemukan.' });
     }
-    const proofUrl = `/uploads/proofs/${req.file.filename}`;
+    const proofUrl = createProofAccessUrl(`/uploads/proofs/${req.file.filename}`);
     res.json({ proofUrl, originalName: req.file.originalname });
   } catch (err) {
     next(err);
@@ -89,12 +90,38 @@ router.post('/', requireAuth, async (req, res, next) => {
     const paymentId = crypto.randomUUID();
     const userId = req.user.role === 'admin' && o.userId ? o.userId : req.user.uid;
     const sessionCount = Math.round((Number(o.sessionCount) || 1) * 10) / 10;
-    const remainingSessions = Math.round((Number(o.remainingSessions ?? sessionCount)) * 10) / 10;
     const price = Math.max(0, Number(o.packagePrice ?? o.paidAmount ?? 0));
-    const proofUrl = String(o.proofUrl || '').trim();
+    const proofUrl = o.proofUrl ? verifyProofReference(o.proofUrl) : null;
+    if (o.proofUrl && !proofUrl) {
+      return res.status(400).json({ error: 'Bukti pembayaran tidak valid atau tautannya kedaluwarsa. Unggah ulang file.' });
+    }
 
     const txResult = await withTransaction(async (conn) => {
       const [userRows] = await conn.execute('SELECT display_name, email, phone FROM users WHERE uid = ? LIMIT 1', [userId]);
+      if (userRows.length === 0) {
+        const err = new Error('Anggota tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      const [catalogRows] = await conn.execute(
+        'SELECT * FROM packages WHERE id = ? AND is_active = 1 LIMIT 1',
+        [o.packageId || '']
+      );
+      if (catalogRows.length === 0 && req.user.role !== 'admin') {
+        const err = new Error('Paket tidak tersedia. Muat ulang daftar paket dan coba kembali.');
+        err.status = 400;
+        throw err;
+      }
+      const catalogPackage = catalogRows[0] || null;
+      const finalSessionCount = catalogPackage ? Number(catalogPackage.session_count) : sessionCount;
+      const finalPrice = catalogPackage ? Number(catalogPackage.price) : price;
+      const finalAllowedCourtTypes = catalogPackage
+        ? parseJsonSafe(catalogPackage.allowed_court_types_json, ['basecamp', 'out_basecamp'])
+        : o.allowedCourtTypes || ['basecamp', 'out_basecamp'];
+      const finalPackageId = catalogPackage?.id || o.packageId || 'custom';
+      const finalPackageName = catalogPackage?.name || o.packageName || 'Paket Pelatihan';
+      const finalPackageCategory = catalogPackage?.category || o.packageCategory || '';
+      const finalPackageType = catalogPackage?.package_type || o.packageType || '';
       const pkgStatus = 'pending_admin';
       const payStatus = 'pending_confirmation';
       const duesStatus = 'unpaid';
@@ -114,21 +141,21 @@ router.post('/', requireAuth, async (req, res, next) => {
         [
           id,
           userId,
-          o.userName || userRows[0]?.display_name || req.user.display_name || '',
-          o.userEmail || userRows[0]?.email || req.user.email || '',
-          o.userPhone || userRows[0]?.phone || req.user.phone || '',
-          o.packageId || 'custom',
-          o.packageName || 'Paket Pelatihan',
-          o.packageCategory || '',
-          o.packageType || '',
-          JSON.stringify(o.allowedCourtTypes || ['basecamp', 'out_basecamp']),
-          sessionCount,
-          remainingSessions,
-          o.duration || '',
-          o.courtNote || '',
-          o.courtPolicy || '',
-          price,
-          price,
+          userRows[0].display_name || '',
+          userRows[0].email || '',
+          userRows[0].phone || '',
+          finalPackageId,
+          finalPackageName,
+          finalPackageCategory,
+          finalPackageType,
+          JSON.stringify(finalAllowedCourtTypes),
+          finalSessionCount,
+          finalSessionCount,
+          catalogPackage?.duration || o.duration || '',
+          catalogPackage?.court_note || o.courtNote || '',
+          catalogPackage?.court_policy || o.courtPolicy || '',
+          finalPrice,
+          finalPrice,
           o.coachId || '',
           o.coachName || '',
           o.coachEmail || '',
@@ -156,18 +183,18 @@ router.post('/', requireAuth, async (req, res, next) => {
         [
           duesId,
           id,
-          o.packageId || 'custom',
-          o.packageName || 'Paket Pelatihan',
-          o.packageCategory || '',
-          sessionCount,
-          remainingSessions,
-          o.duration || '',
-          o.courtNote || '',
+          finalPackageId,
+          finalPackageName,
+          finalPackageCategory,
+          finalSessionCount,
+          finalSessionCount,
+          catalogPackage?.duration || o.duration || '',
+          catalogPackage?.court_note || o.courtNote || '',
           userId,
-          o.userName || userRows[0]?.display_name || req.user.display_name || '',
-          o.userEmail || userRows[0]?.email || req.user.email || '',
-          o.userPhone || userRows[0]?.phone || req.user.phone || '',
-          price,
+          userRows[0].display_name,
+          userRows[0].email,
+          userRows[0].phone,
+          finalPrice,
           methodLabel,
           o.paymentBank || '',
           o.vaNumber || '',
@@ -187,13 +214,13 @@ router.post('/', requireAuth, async (req, res, next) => {
           paymentId,
           duesId,
           userId,
-          price,
+          finalPrice,
           methodLabel,
           proofUrl || null,
-          `Pembayaran ${o.packageName || 'Paket'}`,
+          `Pembayaran ${finalPackageName}`,
           paymentLabelStatus,
           paymentVerifStatus,
-          JSON.stringify({ packageDocId: id, packageName: o.packageName || 'Paket Pelatihan' }),
+          JSON.stringify({ packageDocId: id, packageName: finalPackageName }),
         ]
       );
 
@@ -203,7 +230,7 @@ router.post('/', requireAuth, async (req, res, next) => {
         [
           crypto.randomUUID(),
           'Pembayaran Paket Menunggu Verifikasi',
-          `${o.userName || req.user.display_name || 'Member'} mengajukan pembelian "${o.packageName || 'Paket Pelatihan'}" (${price > 0 ? `Rp ${price.toLocaleString('id-ID')}` : 'Gratis'})${proofUrl ? ' beserta bukti transfer.' : '.'}`,
+          `${userRows[0].display_name || 'Member'} mengajukan pembelian "${finalPackageName}" (${finalPrice > 0 ? `Rp ${finalPrice.toLocaleString('id-ID')}` : 'Gratis'})${proofUrl ? ' beserta bukti transfer.' : '.'}`,
           JSON.stringify({ packageDocId: id, duesId, link: '/dashboard/dues' }),
         ]
       );
@@ -219,9 +246,10 @@ router.post('/', requireAuth, async (req, res, next) => {
 
 router.post('/:id/reupload-proof', requireAuth, async (req, res, next) => {
   try {
-    const { proofUrl, notes = '' } = req.body || {};
+    const { proofUrl: submittedProofUrl, notes = '' } = req.body || {};
+    const proofUrl = verifyProofReference(submittedProofUrl);
     if (!proofUrl) {
-      return res.status(400).json({ error: 'URL bukti transfer wajib dilampirkan.' });
+      return res.status(400).json({ error: 'Bukti transfer tidak valid atau tautannya kedaluwarsa. Unggah ulang file.' });
     }
 
     await withTransaction(async (conn) => {
@@ -278,6 +306,12 @@ router.post('/:id/reupload-proof', requireAuth, async (req, res, next) => {
 
 router.post('/:id/simulate-payment', requireAuth, async (req, res, next) => {
   try {
+    if (
+      process.env.NODE_ENV === 'production' ||
+      String(process.env.ALLOW_SIMULATED_PAYMENTS || '').toLowerCase() !== 'true'
+    ) {
+      return res.status(404).json({ error: 'Fitur simulasi pembayaran tidak tersedia.' });
+    }
     await withTransaction(async (conn) => {
       const [rows] = await conn.execute('SELECT * FROM member_packages WHERE id = ? FOR UPDATE', [req.params.id]);
       if (rows.length === 0) {
@@ -399,7 +433,21 @@ router.post('/:id/use-session', requireAuth, async (req, res, next) => {
   try {
     await withTransaction(async (conn) => {
       const [rows] = await conn.execute('SELECT * FROM member_packages WHERE id = ? FOR UPDATE', [req.params.id]);
-      if (rows.length === 0) return;
+      if (rows.length === 0) {
+        const err = new Error('Paket tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      if (req.user.role !== 'admin' && rows[0].user_id !== req.user.uid) {
+        const err = new Error('Anda tidak memiliki akses ke paket ini.');
+        err.status = 403;
+        throw err;
+      }
+      if (rows[0].status !== 'active' || Number(rows[0].remaining_sessions) <= 0) {
+        const err = new Error('Paket belum aktif atau kuota sesi sudah habis.');
+        err.status = 400;
+        throw err;
+      }
       const current = Number(rows[0].remaining_sessions ?? rows[0].session_count ?? 1);
       const nextRem = Math.max(0, Math.round((current - 1) * 10) / 10);
       const nextStatus = nextRem <= 0 ? 'completed' : 'active';
@@ -417,7 +465,11 @@ router.post('/:id/use-session', requireAuth, async (req, res, next) => {
 router.patch('/:id/remaining-sessions', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const { remainingSessions, reason = '' } = req.body || {};
-    const parsedRemaining = Math.max(0, Math.round((Number(remainingSessions) || 0) * 10) / 10);
+    const rawNum = Number(remainingSessions);
+    if (remainingSessions === undefined || Number.isNaN(rawNum) || rawNum < 0) {
+      return res.status(400).json({ error: 'Sisa kuota paket tidak boleh kurang dari 0 sesi.' });
+    }
+    const parsedRemaining = Math.round(rawNum * 10) / 10;
     const nextStatus = parsedRemaining <= 0 ? 'completed' : 'active';
 
     const result = await query(

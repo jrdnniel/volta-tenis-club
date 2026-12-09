@@ -1,13 +1,13 @@
 const colorMap = {
-  green: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
-  red: 'bg-red-50 text-red-700 ring-red-600/20',
-  yellow: 'bg-amber-50 text-amber-700 ring-amber-600/20',
-  blue: 'bg-blue-50 text-blue-700 ring-blue-600/20',
-  gray: 'bg-gray-50 text-gray-600 ring-gray-500/20',
-  purple: 'bg-purple-50 text-purple-700 ring-purple-600/20',
+  green: 'bg-[#EDF5F0] text-[#163D2B] ring-[#163D2B]/15',
+  red: 'bg-[#FEF2F2] text-[#B91C1C] ring-[#DC2626]/20',
+  yellow: 'bg-[#FFFBEB] text-[#92400E] ring-[#D97706]/20',
+  blue: 'bg-[#F0F7FF] text-[#075985] ring-[#0369A1]/20',
+  gray: 'bg-[#F0EEE8] text-[#525652] ring-[#181A18]/10',
+  purple: 'bg-[#F6EDE7] text-[#5C412B] ring-[#7C4D30]/20',
+  clay: 'bg-[#F6EDE7] text-[#5C412B] ring-[#7C4D30]/20',
 };
 
-// Variant aliases → mapped to colorMap keys
 const variantMap = {
   success: 'green',
   danger: 'red',
@@ -17,13 +17,12 @@ const variantMap = {
 };
 
 const Badge = ({ children, color, variant, className = '' }) => {
-  // Support both `color` and `variant` props
   const resolvedColor = color || variantMap[variant] || 'gray';
 
   return (
     <span
       className={`
-        inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold
+        inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium
         ring-1 ring-inset ${colorMap[resolvedColor] || colorMap.gray} ${className}
       `}
     >

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { ROLES } from './utils/constants'
 
@@ -8,36 +8,39 @@ import RoleRoute from './guards/RoleRoute'
 
 // Layout
 import DashboardLayout from './components/layout/DashboardLayout'
+import Spinner from './components/common/Spinner'
 
 // Public Pages
-import LandingPage from './pages/public/LandingPage'
-import LoginPage from './pages/public/LoginPage'
-import RegisterPage from './pages/public/RegisterPage'
-import ForgotPasswordPage from './pages/public/ForgotPasswordPage'
-import AdminSetupPage from './pages/public/AdminSetupPage'
-import AdminInvitePage from './pages/public/AdminInvitePage'
-import CoachApplyPage from './pages/public/CoachApplyPage'
+const LandingPage = lazy(() => import('./pages/public/LandingPage'))
+const LoginPage = lazy(() => import('./pages/public/LoginPage'))
+const RegisterPage = lazy(() => import('./pages/public/RegisterPage'))
+const ForgotPasswordPage = lazy(() => import('./pages/public/ForgotPasswordPage'))
+const AdminSetupPage = lazy(() => import('./pages/public/AdminSetupPage'))
+const AdminInvitePage = lazy(() => import('./pages/public/AdminInvitePage'))
+const CoachApplyPage = lazy(() => import('./pages/public/CoachApplyPage'))
 
 // Dashboard Pages
-import DashboardHome from './pages/dashboard/DashboardHome'
-import BookingPage from './pages/dashboard/BookingPage'
-import MyBookingsPage from './pages/dashboard/MyBookingsPage'
-import MembersPage from './pages/dashboard/MembersPage'
-import DuesPage from './pages/dashboard/DuesPage'
-import MyDuesPage from './pages/dashboard/MyDuesPage'
-import CoachSchedulePage from './pages/dashboard/CoachSchedulePage'
-import CoachSessionsPage from './pages/dashboard/CoachSessionsPage'
-import ProfilePage from './pages/dashboard/ProfilePage'
-import CourtsPage from './pages/dashboard/CourtsPage'
-import CoachesPage from './pages/dashboard/CoachesPage'
-import MemberCoachesPage from './pages/dashboard/MemberCoachesPage'
-import AllBookingsPage from './pages/dashboard/AllBookingsPage'
-import InviteManagementPage from './pages/dashboard/InviteManagementPage'
-import PackagesPage from './pages/dashboard/PackagesPage'
-import RateCardPage from './pages/dashboard/RateCardPage'
+const DashboardHome = lazy(() => import('./pages/dashboard/DashboardHome'))
+const BookingPage = lazy(() => import('./pages/dashboard/BookingPage'))
+const MyBookingsPage = lazy(() => import('./pages/dashboard/MyBookingsPage'))
+const MembersPage = lazy(() => import('./pages/dashboard/MembersPage'))
+const CoachApplicationsPage = lazy(() => import('./pages/dashboard/CoachApplicationsPage'))
+const DuesPage = lazy(() => import('./pages/dashboard/DuesPage'))
+const MyDuesPage = lazy(() => import('./pages/dashboard/MyDuesPage'))
+const CoachSchedulePage = lazy(() => import('./pages/dashboard/CoachSchedulePage'))
+const CoachSessionsPage = lazy(() => import('./pages/dashboard/CoachSessionsPage'))
+const ProfilePage = lazy(() => import('./pages/dashboard/ProfilePage'))
+const CourtsPage = lazy(() => import('./pages/dashboard/CourtsPage'))
+const CoachesPage = lazy(() => import('./pages/dashboard/CoachesPage'))
+const MemberCoachesPage = lazy(() => import('./pages/dashboard/MemberCoachesPage'))
+const AllBookingsPage = lazy(() => import('./pages/dashboard/AllBookingsPage'))
+const InviteManagementPage = lazy(() => import('./pages/dashboard/InviteManagementPage'))
+const PackagesPage = lazy(() => import('./pages/dashboard/PackagesPage'))
+const LandingContentPage = lazy(() => import('./pages/dashboard/LandingContentPage'))
+const RateCardPage = lazy(() => import('./pages/dashboard/RateCardPage'))
 
 // 404
-import NotFoundPage from './pages/NotFoundPage'
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
 
 // Wrapper transisi halaman yang lembut tanpa mengubah isi file halaman
 const SmoothPageTransition = ({ children }) => (
@@ -55,7 +58,14 @@ function App() {
   }, [location.pathname])
 
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center">
+          <Spinner size="lg" />
+        </div>
+      }
+    >
+      <Routes>
       {/* ============================
           PUBLIC ROUTES
           ============================ */}
@@ -102,7 +112,14 @@ function App() {
 
         {/* ---- ADMIN ONLY ---- */}
         <Route path="admin-chats" element={<Navigate to="/dashboard" replace />} />
-        <Route path="courts" element={<Navigate to="/dashboard" replace />} />
+        <Route
+          path="courts"
+          element={
+            <RoleRoute allowedRoles={[ROLES.ADMIN]}>
+              <CourtsPage />
+            </RoleRoute>
+          }
+        />
         <Route
           path="members"
           element={
@@ -144,8 +161,20 @@ function App() {
           }
         />
         <Route
+          path="landing-content"
+          element={
+            <RoleRoute allowedRoles={[ROLES.ADMIN]}>
+              <LandingContentPage />
+            </RoleRoute>
+          }
+        />
+        <Route
           path="coach-applications"
-          element={<Navigate to="/dashboard" replace />}
+          element={
+            <RoleRoute allowedRoles={[ROLES.ADMIN]}>
+              <CoachApplicationsPage />
+            </RoleRoute>
+          }
         />
         <Route
           path="packages"
@@ -177,7 +206,8 @@ function App() {
 
       {/* 404 */}
       <Route path="*" element={<NotFoundPage />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   )
 }
 

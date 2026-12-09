@@ -57,9 +57,12 @@ export const AuthProvider = ({ children }) => {
       payload = {
         email: emailOrData.email,
         password: emailOrData.password,
+        confirmPassword: emailOrData.confirmPassword,
         displayName: emailOrData.name || emailOrData.displayName || '',
         phone: emailOrData.phone || '',
         inviteToken: emailOrData.inviteToken || undefined,
+        specialty: emailOrData.specialty || undefined,
+        experienceYears: emailOrData.experienceYears || undefined,
       };
     } else {
       payload = {

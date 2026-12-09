@@ -5,6 +5,11 @@ export const getCoachSchedule = async (coachId) => {
   return await apiRequest(`/api/coach-schedules?coachId=${encodeURIComponent(coachId)}`);
 };
 
+// Get all coaches' availability schedules
+export const getAllCoachSchedules = async () => {
+  return await apiRequest('/api/coach-schedules');
+};
+
 // Add a schedule slot for a coach
 export const addCoachSchedule = async (scheduleData) => {
   const data = await apiRequest('/api/coach-schedules', {

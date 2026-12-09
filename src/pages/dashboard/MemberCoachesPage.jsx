@@ -11,7 +11,6 @@ import {
     HiMagnifyingGlass,
   HiPhone,
   HiCheckBadge,
-  HiClock,
   HiChatBubbleLeftRight,
   HiBanknotes,
 } from 'react-icons/hi2';
@@ -78,23 +77,19 @@ const MemberCoachesPage = () => {
         </Link>
       </div>
 
-      {/* ========================================================
-          SEARCH & FILTER CHIPS
-          ======================================================== */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-        {/* Search Bar */}
+      {/* Search & Filter Chips */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-xl border border-[rgba(24,26,24,0.09)] shadow-[0_1px_2px_rgba(24,26,24,0.04)]">
         <div className="relative w-full sm:w-80">
           <input
             type="text"
-            placeholder="Cari nama atau spesialisasi coach..."
+            placeholder="Cari nama atau spesialisasi pelatih"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/50 text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-700 focus:bg-white focus:ring-1 focus:ring-emerald-700 transition-all font-medium"
+            className="w-full pl-9 pr-3.5 h-9 rounded-lg border border-[rgba(24,26,24,0.14)] bg-[#F7F6F2] text-xs sm:text-sm text-[#181A18] placeholder-[#666B66] focus:outline-none focus:border-[#163D2B] focus:bg-white transition-colors"
           />
-          <HiMagnifyingGlass className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <HiMagnifyingGlass className="w-4 h-4 text-[#666B66] absolute left-3 top-2.5" />
         </div>
 
-        {/* Tag Filters */}
         <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
           {[
             { id: 'all', label: 'Semua Pelatih' },
@@ -102,11 +97,12 @@ const MemberCoachesPage = () => {
           ].map((tag) => (
             <button
               key={tag.id}
+              type="button"
               onClick={() => setSelectedTag(tag.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+              className={`px-3 h-9 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 selectedTag === tag.id
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                  ? 'bg-[#163D2B] text-white'
+                  : 'bg-[#F0EEE8] text-[#525652] hover:bg-[#E4E1D8]'
               }`}
             >
               {tag.label}
@@ -115,45 +111,42 @@ const MemberCoachesPage = () => {
         </div>
       </div>
 
-      {/* ========================================================
-          KONTEN: GRID CARD KONTAINER COACH
-          ======================================================== */}
+      {/* Grid Card Pelatih */}
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20">
           <Spinner size="lg" />
-          <p className="text-xs text-slate-400 font-medium mt-3">Memuat profil para pelatih...</p>
+          <p className="text-xs text-[#666B66] mt-3">Memuat profil pelatih</p>
         </div>
       ) : filteredCoaches.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200/80 p-12 text-center max-w-lg mx-auto shadow-xs">
-          <div className="w-16 h-16 bg-slate-100 text-slate-400 rounded-2xl flex items-center justify-center mx-auto mb-4">
-            <HiAcademicCap className="w-8 h-8" />
+        <div className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-12 text-center max-w-lg mx-auto">
+          <div className="w-12 h-12 bg-[#F0EEE8] text-[#666B66] rounded-xl flex items-center justify-center mx-auto mb-4">
+            <HiAcademicCap className="w-6 h-6" />
           </div>
-          <h3 className="text-base font-bold text-slate-900 mb-1">
+          <h3 className="text-base font-medium text-[#181A18] mb-1">
             {search ? 'Pelatih Tidak Ditemukan' : 'Belum Ada Pelatih Terdaftar'}
           </h3>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed mb-5">
+          <p className="text-xs text-[#666B66] max-w-sm mx-auto leading-relaxed mb-5">
             {search
-              ? `Tidak ada pelatih yang cocok dengan kata kunci "${search}". Coba cari dengan istilah lain.`
-              : 'Daftar pelatih aktif akan segera ditampilkan di sini.'}
+              ? `Tidak ada pelatih yang cocok dengan kata kunci "${search}".`
+              : 'Daftar pelatih aktif akan ditampilkan di sini.'}
           </p>
           {search && (
             <button
+              type="button"
               onClick={() => {
                 setSearch('');
                 setSelectedTag('all');
               }}
-              className="text-xs font-bold text-emerald-800 hover:text-emerald-900 underline underline-offset-4"
+              className="text-xs font-medium text-[#163D2B] hover:underline underline-offset-4 cursor-pointer"
             >
-              Reset Pencarian
+              Reset pencarian
             </button>
           )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredCoaches.map((coach) => {
-            const hasCustomPhoto = Boolean(coach.photoURL);
             const specialty = coach.specialty || 'Pelatih Tenis Resmi Volta';
-            const experience = coach.experienceYears || coach.experience || 'Berpengalaman';
             const bio =
               coach.bio ||
               'Pelatih profesional berdedikasi membimbing siswa dari penguasaan teknik dasar pukulan, koordinasi footwork, hingga simulasi strategi tanding di lapangan.';
@@ -161,34 +154,26 @@ const MemberCoachesPage = () => {
             return (
               <div
                 key={coach.uid}
-                className="group bg-white rounded-xl border border-slate-200/80 hover:border-emerald-700/40 shadow-xs hover:shadow-xl hover:shadow-emerald-950/5 transition-all duration-300 flex flex-col justify-between overflow-hidden relative"
+                className="group bg-white rounded-xl border border-[rgba(24,26,24,0.09)] hover:border-[rgba(24,26,24,0.2)] shadow-[0_1px_2px_rgba(24,26,24,0.04)] transition-colors flex flex-col justify-between overflow-hidden relative"
               >
-                {/* Header Kontainer Card dengan Aksen Visual */}
                 <div>
-                  <div className="h-24 bg-gradient-to-r from-[#F4F1EA] via-[#EAE5D9] to-[#E2DDD0] relative p-4 flex justify-between items-start">
-                    {/* Badge Pengalaman */}
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/90 backdrop-blur-xs text-xs font-bold text-slate-700 shadow-2xs">
-                      <HiClock className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>{experience}</span>
-                    </span>
-
-                    {/* Badge Status Aktif */}
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 backdrop-blur-xs text-xs font-bold text-emerald-800 border border-emerald-500/20">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 " />
+                  <div className="h-24 bg-[#F0EEE8] border-b border-[rgba(24,26,24,0.08)] relative p-4 flex justify-end items-start">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EEF4F0] text-xs font-medium text-[#163D2B] border border-[#BDD3C5]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#163D2B]" />
                       <span>Tersedia</span>
                     </span>
                   </div>
 
-                  {/* Foto Profil Avatar (Overlapping Header) */}
-                  <div className="px-6 -mt-12 flex items-end gap-3.5">
+                  {/* Foto Profil Avatar */}
+                  <div className="px-6 -mt-10 flex items-end gap-3.5">
                     <div className="relative">
                       <Avatar
                         src={coach.photoURL}
                         name={coach.displayName}
                         size="xl"
-                        className="w-20 h-20 rounded-2xl ring-4 ring-white shadow-md object-cover bg-white"
+                        className="w-20 h-20 rounded-xl ring-4 ring-white object-cover bg-white"
                       />
-                      <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-emerald-800 text-white flex items-center justify-center shadow-xs border-2 border-white">
+                      <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#163D2B] text-white flex items-center justify-center border-2 border-white">
                         <HiCheckBadge className="w-3.5 h-3.5" />
                       </div>
                     </div>
@@ -196,37 +181,32 @@ const MemberCoachesPage = () => {
 
                   {/* Identitas Coach */}
                   <div className="px-6 pt-3.5 pb-2">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-bold text-slate-900 tracking-tight group-hover:text-emerald-900 transition-colors">
-                        {coach.displayName}
-                      </h3>
-                    </div>
+                    <h3 className="text-lg font-medium text-[#181A18] tracking-tight">
+                      {coach.displayName}
+                    </h3>
 
-                    <p className="text-xs font-semibold text-emerald-800 tracking-wide mt-0.5">
+                    <p className="text-xs font-medium text-[#163D2B] mt-0.5">
                       {specialty}
                     </p>
 
-                    {/* Informasi Sistem Paket Pelatihan Resmi */}
-                    <div className="mt-2.5 bg-emerald-50/70 border border-emerald-100 rounded-xl px-3 py-2 flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                        <HiBanknotes className="w-3.5 h-3.5 text-emerald-700" />
-                        <span className="font-medium text-[11px]">Sistem Pelatihan:</span>
+                    <div className="mt-3 bg-[#EEF4F0] border border-[#BDD3C5] rounded-lg px-3 py-2 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-xs text-[#525652]">
+                        <HiBanknotes className="w-3.5 h-3.5 text-[#163D2B]" />
+                        <span>Sistem pelatihan</span>
                       </div>
-                      <span className="text-xs font-extrabold text-emerald-900">
+                      <span className="text-xs font-medium text-[#163D2B]">
                         Paket Resmi Klub
                       </span>
                     </div>
 
-                    {/* Deskripsi / Bio Coach */}
-                    <div className="mt-3 bg-slate-50/70 rounded-2xl p-3.5 border border-slate-100">
-                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-4 font-normal">
-                        "{bio}"
+                    <div className="mt-3 bg-[#F7F6F2] rounded-lg p-3.5 border border-[rgba(24,26,24,0.08)]">
+                      <p className="text-xs text-[#525652] leading-relaxed line-clamp-4">
+                        {bio}
                       </p>
                     </div>
 
-                    {/* Sorotan Keahlian / Tags */}
                     <div className="flex flex-wrap gap-1.5 mt-3.5">
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 text-xs font-bold">
+                      <span className="px-2 py-0.5 rounded-md bg-[#EEF4F0] text-[#163D2B] text-xs font-medium">
                         Pelatihan Umum
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-semibold">

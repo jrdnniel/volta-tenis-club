@@ -5,7 +5,6 @@ import { HiChatBubbleLeftRight } from 'react-icons/hi2';
 const FloatingChatButton = () => {
   const { userProfile } = useAuth();
 
-  // Hanya tampilkan untuk member (atau guest di dashboard jika ada)
   const isMember = userProfile?.role === ROLES.MEMBER;
   if (!isMember) return null;
 
@@ -18,19 +17,15 @@ const FloatingChatButton = () => {
         href={waUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="flex items-center gap-2.5 px-4 py-2.5 rounded-lg bg-[#163D2B] hover:bg-[#112F21] text-white shadow-md border border-emerald-800 transition-colors group"
+        className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#163D2B] hover:bg-[#112F21] text-white shadow-[0_8px_24px_rgba(24,26,24,0.14)] border border-white/15 transition-colors duration-150"
         title="Hubungi Admin Resmi Volta via WhatsApp"
       >
-        <div className="relative">
-          <HiChatBubbleLeftRight className="w-4 h-4 text-emerald-300 group-hover:scale-105 transition-transform" />
-          <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400" />
-        </div>
-
+        <HiChatBubbleLeftRight className="w-4 h-4 text-[#A9D1BA] shrink-0" />
         <div className="flex flex-col text-left">
-          <span className="text-xs font-bold tracking-tight leading-none text-white">
+          <span className="text-xs font-medium leading-none text-white">
             WhatsApp Admin
           </span>
-          <span className="text-[10px] text-emerald-200/90 leading-none mt-1 font-mono">
+          <span className="text-xs text-[#B9C5BD] leading-none mt-1 font-mono tabular-nums">
             0821 7693 8986
           </span>
         </div>

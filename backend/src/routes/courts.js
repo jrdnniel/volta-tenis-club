@@ -3,9 +3,118 @@ import crypto from 'crypto';
 import { query } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { mapCourt, parseJsonSafe } from '../utils/mappers.js';
-import { BASECAMP_SCHEDULE_CONFIG } from '../utils/defaultData.js';
+import { BASECAMP_SCHEDULE_CONFIG, BASECAMP_MAX_COACHES } from '../utils/defaultData.js';
 
 const router = express.Router();
+
+const DAY_NAMES_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+const buildDefaultDaySchedules = (scheduleDescriptions = []) => {
+  const result = {};
+  for (let d = 0; d <= 6; d += 1) {
+    const matching = (scheduleDescriptions || []).filter(
+      (r) => Array.isArray(r?.days) && r.days.includes(d)
+    );
+    const slots = Array.from(
+      new Set(matching.flatMap((r) => (Array.isArray(r.slots) ? r.slots : [])))
+    ).sort();
+    result[String(d)] = {
+      day: d,
+      dayName: DAY_NAMES_ID[d],
+      isOpen: slots.length > 0,
+      slots,
+      coachIds: [],
+    };
+  }
+  return result;
+};
+
+const normalizeBasecampConfig = (rawConfig) => {
+  const merged = {};
+  for (const locKey of ['kosek', 'karya', 'emerald']) {
+    const base = BASECAMP_SCHEDULE_CONFIG[locKey];
+    const incoming = rawConfig && typeof rawConfig === 'object' ? rawConfig[locKey] : null;
+    if (!incoming || typeof incoming !== 'object') {
+      merged[locKey] = {
+        ...base,
+        daySchedules: buildDefaultDaySchedules(base.scheduleDescriptions),
+      };
+      continue;
+    }
+
+    const scheduleDescriptions = Array.isArray(incoming.scheduleDescriptions)
+      ? incoming.scheduleDescriptions.map((rule) => ({
+          daysText: String(rule?.daysText || '').trim(),
+          timeText: String(rule?.timeText || '').trim(),
+          days: Array.isArray(rule?.days)
+            ? rule.days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+            : [],
+          slots: Array.isArray(rule?.slots)
+            ? Array.from(new Set(rule.slots.map((s) => String(s || '').trim()).filter((s) => /^\d{2}:00$/.test(s)))).sort()
+            : [],
+        }))
+      : base.scheduleDescriptions;
+
+    const fallbackDays = buildDefaultDaySchedules(scheduleDescriptions);
+    const maxCoaches = BASECAMP_MAX_COACHES[locKey] || 2;
+    const daySchedules = {};
+    for (let d = 0; d <= 6; d += 1) {
+      const key = String(d);
+      const rawDay = incoming.daySchedules?.[key];
+      if (rawDay && typeof rawDay === 'object') {
+        const rawAssignments = Array.isArray(rawDay.coachAssignments) ? rawDay.coachAssignments : [];
+        const seenCoach = new Set();
+        const coachAssignments = [];
+        for (const item of rawAssignments) {
+          const cid = String(item?.coachId || '').trim();
+          if (!cid || seenCoach.has(cid)) continue;
+          if (coachAssignments.length >= maxCoaches) break;
+          seenCoach.add(cid);
+          const cSlots = Array.isArray(item?.slots)
+            ? Array.from(new Set(item.slots.map((s) => String(s || '').trim()).filter((s) => /^\d{2}:00$/.test(s)))).sort()
+            : [];
+          coachAssignments.push({
+            coachId: cid,
+            coachName: String(item?.coachName || '').trim(),
+            slots: cSlots,
+          });
+        }
+
+        const assignmentSlots = coachAssignments.flatMap((a) => a.slots || []);
+        const rawSlots = Array.isArray(rawDay.slots)
+          ? rawDay.slots.map((s) => String(s || '').trim()).filter((s) => /^\d{2}:00$/.test(s))
+          : [];
+        const slots = Array.from(new Set([...rawSlots, ...assignmentSlots])).sort();
+        const coachIds = coachAssignments.length > 0
+          ? coachAssignments.map((a) => a.coachId)
+          : Array.isArray(rawDay.coachIds)
+            ? Array.from(new Set(rawDay.coachIds.map((c) => String(c || '').trim()).filter(Boolean))).slice(0, maxCoaches)
+            : [];
+
+        daySchedules[key] = {
+          day: d,
+          dayName: DAY_NAMES_ID[d],
+          isOpen: Boolean(rawDay.isOpen) && slots.length > 0,
+          slots,
+          coachIds,
+          coachAssignments,
+        };
+      } else {
+        daySchedules[key] = { ...fallbackDays[key], coachAssignments: [] };
+      }
+    }
+
+    merged[locKey] = {
+      locationId: locKey,
+      name: String(incoming.name || base.name).trim(),
+      scheduleBadge: String(incoming.scheduleBadge || '').trim() || base.scheduleBadge,
+      closedDaysText: String(incoming.closedDaysText ?? base.closedDaysText ?? '').trim(),
+      scheduleDescriptions,
+      daySchedules,
+    };
+  }
+  return merged;
+};
 
 router.get('/basecamp-schedule', async (_req, res, next) => {
   try {
@@ -13,9 +122,10 @@ router.get('/basecamp-schedule', async (_req, res, next) => {
       "SELECT config_json FROM club_settings WHERE setting_key = 'basecamp_schedule' LIMIT 1"
     );
     if (rows.length > 0) {
-      return res.json({ config: parseJsonSafe(rows[0].config_json, BASECAMP_SCHEDULE_CONFIG) });
+      const parsed = parseJsonSafe(rows[0].config_json, BASECAMP_SCHEDULE_CONFIG);
+      return res.json({ config: normalizeBasecampConfig(parsed) });
     }
-    res.json({ config: BASECAMP_SCHEDULE_CONFIG });
+    res.json({ config: normalizeBasecampConfig(BASECAMP_SCHEDULE_CONFIG) });
   } catch (err) {
     next(err);
   }
@@ -24,16 +134,17 @@ router.get('/basecamp-schedule', async (_req, res, next) => {
 router.put('/basecamp-schedule', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const { config } = req.body || {};
-    if (!config) {
+    if (!config || typeof config !== 'object') {
       return res.status(400).json({ error: 'Konfigurasi jadwal wajib diisi.' });
     }
+    const normalized = normalizeBasecampConfig(config);
     await query(
       `INSERT INTO club_settings (setting_key, config_json, updated_by)
        VALUES ('basecamp_schedule', ?, ?)
        ON DUPLICATE KEY UPDATE config_json = VALUES(config_json), updated_by = VALUES(updated_by)`,
-      [JSON.stringify(config), req.user.uid]
+      [JSON.stringify(normalized), req.user.uid]
     );
-    res.json({ success: true, config });
+    res.json({ success: true, config: normalized });
   } catch (err) {
     next(err);
   }

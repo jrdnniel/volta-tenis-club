@@ -117,23 +117,13 @@ const mergeDuesAndPackages = (duesItems = [], packageItems = []) => {
 
 export const getUserDues = async (userId) => {
   if (!userId) return [];
-  try {
-    const { dues, memberPackages } = await apiRequest('/api/dues/my');
-    return mergeDuesAndPackages(dues, memberPackages);
-  } catch (error) {
-    console.error('Error fetching user dues:', error);
-    return [];
-  }
+  const { dues, memberPackages } = await apiRequest('/api/dues/my');
+  return mergeDuesAndPackages(dues, memberPackages);
 };
 
 export const getAllDuesPaymentsForAdmin = async () => {
-  try {
-    const { dues, memberPackages } = await apiRequest('/api/dues/admin/all');
-    return mergeDuesAndPackages(dues, memberPackages);
-  } catch (error) {
-    console.error('Error fetching all dues for admin:', error);
-    return [];
-  }
+  const { dues, memberPackages } = await apiRequest('/api/dues/admin/all');
+  return mergeDuesAndPackages(dues, memberPackages);
 };
 
 export const confirmDuesPaymentByAdmin = async (item) => {

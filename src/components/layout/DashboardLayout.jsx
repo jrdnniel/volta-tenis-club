@@ -8,12 +8,14 @@ const DashboardLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-[#F7F6F2] text-[#181A18]">
       <Navbar onMenuToggle={() => setSidebarOpen(!sidebarOpen)} />
       <div className="flex">
         <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 min-h-[calc(100vh-4rem)] overflow-auto relative">
-          <Outlet />
+        <main className="flex-1 min-w-0 px-4 py-6 sm:px-6 lg:px-8 lg:py-8 min-h-[calc(100vh-4rem)] overflow-x-hidden relative">
+          <div className="max-w-[1440px] mx-auto">
+            <Outlet />
+          </div>
         </main>
       </div>
       <FloatingChatButton />

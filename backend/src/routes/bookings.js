@@ -4,6 +4,18 @@ import { query, withTransaction } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { mapBooking, parseJsonSafe, toMysqlDatetime } from '../utils/mappers.js';
 import { BASECAMP_SCHEDULE_CONFIG, getBasecampScheduleForDate } from '../utils/defaultData.js';
+import { isMemberCancellationAllowed, parseWibDateTime } from '../../../shared/bookingTime.js';
+import {
+  canFitCourtCapacity,
+  canUseCourtAtVenue,
+  getCoachAssignmentSlots,
+  isCanonicalHeadCoachName,
+  isCoachAllowedForPackage,
+  isCoachAssignedToSchedule,
+  isCoachConfiguredForSchedule,
+  isHeadCoachPackage,
+  isJuniorGroupBooking,
+} from '../utils/bookingPolicies.js';
 
 const router = express.Router();
 
@@ -41,9 +53,24 @@ const resolveLocationId = ({ courtType, courtId, courtLocationId }) => {
   return cid || 'basecamp';
 };
 
-const isJuniorGroupBooking = (b = {}) => {
-  const haystack = `${b.packageId || b.package_id || ''} ${b.packageCategory || ''} ${b.packageName || b.package_name || ''}`.toLowerCase();
-  return haystack.includes('junior');
+const mapBookingAvailability = (row) => {
+  const booking = mapBooking(row);
+  return {
+    id: booking.id,
+    date: booking.date,
+    startTime: booking.startTime,
+    endTime: booking.endTime,
+    status: booking.status,
+    coachId: booking.coachId,
+    coachName: booking.coachName,
+    courtType: booking.courtType,
+    courtId: booking.courtId,
+    courtLocationId: booking.courtLocationId,
+    courtName: booking.courtName,
+    juniorGroupSessionId: booking.juniorGroupSessionId,
+    packageId: booking.packageId,
+    packageName: booking.packageName,
+  };
 };
 
 router.get('/', requireAuth, async (req, res, next) => {
@@ -64,21 +91,24 @@ router.get('/', requireAuth, async (req, res, next) => {
         'SELECT * FROM bookings WHERE date = ? AND status = ? ORDER BY start_time ASC',
         [date, targetStatus]
       );
-      return res.json(rows.map(mapBooking));
+      return res.json(rows.map(mapBookingAvailability));
     }
 
     if (coachId) {
-      if (req.user.role !== 'coach' && req.user.role !== 'admin') {
+      if (req.user.role !== 'coach' || coachId !== req.user.uid) {
         return res.status(403).json({ error: 'Akses ditolak.' });
       }
       const rows = await query(
-        'SELECT * FROM bookings WHERE coach_id = ? OR LOWER(TRIM(coach_name)) = LOWER(TRIM(?)) ORDER BY date DESC, start_time DESC',
-        [coachId, req.user.display_name || '']
+        'SELECT * FROM bookings WHERE coach_id = ? ORDER BY date DESC, start_time DESC',
+        [req.user.uid]
       );
       return res.json(rows.map(mapBooking));
     }
 
-    const targetUid = userId || req.user.uid;
+    if (userId && userId !== req.user.uid) {
+      return res.status(403).json({ error: 'Anda hanya dapat melihat booking milik sendiri.' });
+    }
+    const targetUid = req.user.uid;
     const rows = await query(
       'SELECT * FROM bookings WHERE user_id = ? ORDER BY date DESC, start_time DESC',
       [targetUid]
@@ -103,9 +133,11 @@ router.get('/my', requireAuth, async (req, res, next) => {
 
 router.get('/coach', requireAuth, requireRole('coach', 'admin'), async (req, res, next) => {
   try {
-    const coachId = req.query.coachId || req.user.uid;
+    const coachId = req.user.role === 'admin' ? req.query.coachId || req.user.uid : req.user.uid;
     const rows = await query(
-      'SELECT * FROM bookings WHERE coach_id = ? OR (LOWER(TRIM(coach_name)) = LOWER(TRIM(?)) AND ? != "") ORDER BY date DESC, start_time DESC',
+      `SELECT * FROM bookings
+       WHERE coach_id = ? OR (coach_id IS NULL AND LOWER(TRIM(coach_name)) = LOWER(TRIM(?)) AND ? != "")
+       ORDER BY date DESC, start_time DESC`,
       [coachId, req.user.display_name || '', req.user.display_name || '']
     );
     res.json(rows.map(mapBooking));
@@ -117,7 +149,7 @@ router.get('/coach', requireAuth, requireRole('coach', 'admin'), async (req, res
 router.post('/', requireAuth, async (req, res, next) => {
   try {
     const b = req.body || {};
-    const {
+    let {
       coachId,
       coachName,
       date,
@@ -129,41 +161,224 @@ router.post('/', requireAuth, async (req, res, next) => {
       packageDocId,
     } = b;
 
-    if (!date || !startTime || !endTime) {
+    const hasRequestedTime = Boolean(date && startTime && endTime);
+    const canUsePublishedSessionTime =
+      req.user.role !== 'admin' && Boolean(b.juniorGroupSessionId);
+    if (!hasRequestedTime && !canUsePublishedSessionTime) {
       return res.status(400).json({ error: 'Tanggal dan jam latihan wajib diisi.' });
+    }
+    const startDateTime = hasRequestedTime ? parseWibDateTime(date, startTime) : null;
+    const endDateTime = hasRequestedTime ? parseWibDateTime(date, endTime) : null;
+    if (
+      hasRequestedTime &&
+      (!startDateTime || !endDateTime || endDateTime <= startDateTime)
+    ) {
+      return res.status(400).json({ error: 'Tanggal atau rentang waktu booking tidak valid.' });
+    }
+
+    const userId = req.user.role === 'admin' && b.userId ? b.userId : req.user.uid;
+    if (req.user.role !== 'admin' && !packageDocId) {
+      return res.status(400).json({ error: 'Pemesanan sesi wajib menggunakan paket aktif.' });
     }
 
     // Validasi aturan H-5 Jam untuk member/non-admin
     if (req.user.role !== 'admin') {
-      const sessionStart = new Date(`${date}T${startTime}:00`);
-      if (!Number.isNaN(sessionStart.getTime())) {
-        const diffHours = (sessionStart.getTime() - Date.now()) / (3600 * 1000);
-        if (diffHours < 5) {
-          return res.status(400).json({
-            error: 'Pemesanan jadwal latihan minimal dilakukan H-5 jam sebelum sesi dimulai.',
-          });
-        }
+      const diffHours = startDateTime
+        ? (startDateTime.getTime() - Date.now()) / (3600 * 1000)
+        : null;
+      if (diffHours !== null && diffHours < 5) {
+        return res.status(400).json({
+          error: 'Pemesanan jadwal latihan minimal dilakukan H-5 jam sebelum sesi dimulai.',
+        });
       }
     }
 
-    const reqCourtType = courtType || (courtId === 'out_basecamp' ? 'out_basecamp' : 'basecamp');
-    const reqLocationId = resolveLocationId({
+    let juniorGroupSessionId = null;
+    let juniorGroupVenue = null;
+    let reqCourtType = courtType || (courtId === 'out_basecamp' ? 'out_basecamp' : 'basecamp');
+    let reqLocationId = resolveLocationId({
       courtType: reqCourtType,
       courtId,
       courtLocationId: b.courtLocationId,
     });
-    const isJuniorReq = isJuniorGroupBooking(b);
-
     const bookingId = await withTransaction(async (conn) => {
-      // 0. Validasi Jadwal Resmi Admin Volta untuk Lapangan Basecamp
-      if (reqCourtType === 'basecamp' && courtId) {
-        const [settingRows] = await conn.execute(
-          "SELECT config_json FROM club_settings WHERE setting_key = 'basecamp_schedule' LIMIT 1"
-        );
-        const scheduleConfig = settingRows.length > 0
-          ? parseJsonSafe(settingRows[0].config_json, BASECAMP_SCHEDULE_CONFIG)
-          : BASECAMP_SCHEDULE_CONFIG;
+      const [userRows] = await conn.execute(
+        'SELECT uid, display_name, email, phone, is_active FROM users WHERE uid = ? LIMIT 1',
+        [userId]
+      );
+      if (userRows.length === 0 || !userRows[0].is_active) {
+        const err = new Error('Akun anggota booking tidak ditemukan atau tidak aktif.');
+        err.status = 400;
+        throw err;
+      }
 
+      let bookingPackage = null;
+      if (packageDocId) {
+        const [packageRows] = await conn.execute(
+          'SELECT * FROM member_packages WHERE id = ? FOR UPDATE',
+          [packageDocId]
+        );
+        if (packageRows.length === 0 || packageRows[0].user_id !== userId) {
+          const err = new Error('Paket tidak ditemukan atau bukan milik anggota booking.');
+          err.status = 403;
+          throw err;
+        }
+        bookingPackage = packageRows[0];
+        if (bookingPackage.status !== 'active' || Number(bookingPackage.remaining_sessions) <= 0) {
+          const err = new Error('Paket belum aktif atau kuota sesinya sudah habis.');
+          err.status = 400;
+          throw err;
+        }
+      }
+      const isJuniorReq = bookingPackage
+        ? isJuniorGroupBooking({
+            packageId: bookingPackage.package_id,
+            packageName: bookingPackage.package_name,
+            packageCategory: bookingPackage.package_category,
+            packageType: bookingPackage.package_type,
+          })
+        : isJuniorGroupBooking(b);
+
+      if (isJuniorReq && req.user.role !== 'admin') {
+        if (!b.juniorGroupSessionId) {
+          const err = new Error('Pendaftaran Junior Group harus memilih jadwal yang telah diterbitkan Admin.');
+          err.status = 400;
+          throw err;
+        }
+
+        const [sessionRows] = await conn.execute(
+          "SELECT * FROM junior_group_sessions WHERE id = ? AND status = 'open' LIMIT 1 FOR UPDATE",
+          [b.juniorGroupSessionId]
+        );
+        if (sessionRows.length === 0) {
+          const err = new Error('Jadwal kelas tidak tersedia atau sudah ditutup oleh Admin.');
+          err.status = 409;
+          throw err;
+        }
+
+        const session = sessionRows[0];
+        const sessionStart = parseWibDateTime(session.session_date, session.start_time);
+        const sessionEnd = parseWibDateTime(session.session_date, session.end_time);
+        if (!sessionStart || !sessionEnd || sessionEnd <= sessionStart) {
+          const err = new Error('Jadwal kelas yang dipilih tidak valid.');
+          err.status = 400;
+          throw err;
+        }
+        if ((sessionStart.getTime() - Date.now()) / (3600 * 1000) < 5) {
+          const err = new Error('Pemesanan kelas harus dilakukan minimal 5 jam sebelum sesi dimulai.');
+          err.status = 400;
+          throw err;
+        }
+
+        const [reservationRows] = await conn.execute(
+          "SELECT id FROM bookings WHERE junior_group_session_id = ? AND status = 'confirmed' FOR UPDATE",
+          [session.id]
+        );
+        if (reservationRows.length >= Number(session.capacity)) {
+          const err = new Error('Kuota kelas Junior Group sudah penuh. Silakan pilih jadwal kelas lain.');
+          err.status = 409;
+          throw err;
+        }
+
+        juniorGroupSessionId = session.id;
+        date = session.session_date;
+        startTime = session.start_time;
+        endTime = session.end_time;
+        coachId = session.coach_id;
+        coachName = session.coach_name;
+        courtType = 'basecamp';
+        courtId = '';
+        courtName = session.venue_name;
+        juniorGroupVenue = session.venue_name;
+        reqCourtType = 'basecamp';
+        reqLocationId = 'junior_group';
+      }
+
+      if (!date || !startTime || !endTime) {
+        const err = new Error('Tanggal dan jam latihan wajib diisi.');
+        err.status = 400;
+        throw err;
+      }
+
+      if (bookingPackage) {
+        const allowedTypes = parseJsonSafe(bookingPackage.allowed_court_types_json, []);
+        if (
+          Array.isArray(allowedTypes) &&
+          !allowedTypes.includes('member_court') &&
+          !allowedTypes.includes(reqCourtType)
+        ) {
+          const err = new Error('Jenis lapangan ini tidak termasuk dalam ketentuan paket.');
+          err.status = 400;
+          throw err;
+        }
+      }
+      if (req.user.role !== 'admin' && isHeadCoachPackage(bookingPackage || b)) {
+        const [headCoachRows] = await conn.execute(
+          `SELECT uid, display_name FROM users
+           WHERE role = 'coach' AND is_active = 1
+             AND LOWER(display_name) LIKE '%abdi%'`
+        );
+        const canonicalHeadCoaches = headCoachRows.filter((coach) =>
+          isCanonicalHeadCoachName(coach.display_name)
+        );
+        if (canonicalHeadCoaches.length !== 1) {
+          const err = new Error('Akun aktif Coach Abdi belum disiapkan dengan nama profil yang sesuai. Hubungi Admin Volta.');
+          err.status = 400;
+          throw err;
+        }
+        if (coachId !== canonicalHeadCoaches[0].uid) {
+          const err = new Error('Paket Head Coach hanya dapat dijadwalkan bersama Coach Abdi.');
+          err.status = 400;
+          throw err;
+        }
+      }
+
+      if (reqCourtType === 'basecamp' && courtId) {
+        const [courtRows] = await conn.execute(
+          'SELECT id FROM courts WHERE id = ? AND is_active = 1 LIMIT 1',
+          [courtId]
+        );
+        if (courtRows.length === 0) {
+          const err = new Error('Lapangan tidak tersedia atau sudah dinonaktifkan.');
+          err.status = 400;
+          throw err;
+        }
+      }
+      let coachProfile = null;
+      if (coachId && coachId !== 'auto_by_admin') {
+        const [coachRows] = await conn.execute(
+          "SELECT uid, display_name FROM users WHERE uid = ? AND role = 'coach' AND is_active = 1 LIMIT 1 FOR UPDATE",
+          [coachId]
+        );
+        if (coachRows.length === 0) {
+          const err = new Error('Pelatih tidak ditemukan atau tidak aktif.');
+          err.status = 400;
+          throw err;
+        }
+        coachProfile = coachRows[0];
+        if (
+          req.user.role !== 'admin' &&
+          !isCoachAllowedForPackage(bookingPackage || b, coachProfile.display_name)
+        ) {
+          const err = new Error('Coach Abdi hanya dapat dipilih untuk paket Head Coach Abdi.');
+          err.status = 400;
+          throw err;
+        }
+      }
+
+      // 0. Validasi Jadwal Resmi & Daftar Coach Admin Volta (Operasional Basecamp & Lapangan)
+      const [settingRows] = await conn.execute(
+        "SELECT config_json FROM club_settings WHERE setting_key = 'basecamp_schedule' LIMIT 1"
+      );
+      const scheduleConfig = settingRows.length > 0
+        ? parseJsonSafe(settingRows[0].config_json, BASECAMP_SCHEDULE_CONFIG)
+        : BASECAMP_SCHEDULE_CONFIG;
+      const coachIdentity = {
+        uid: coachId,
+        displayName: coachProfile?.display_name || '',
+      };
+
+      if (reqCourtType === 'basecamp' && courtId) {
         const scheduleCheck = getBasecampScheduleForDate(courtId, date, scheduleConfig);
         if (!scheduleCheck.isOpen) {
           const err = new Error(
@@ -173,9 +388,38 @@ router.post('/', requireAuth, async (req, res, next) => {
           err.status = 400;
           throw err;
         }
-        if (!scheduleCheck.slots.includes(startTime)) {
+        if (coachId && coachId !== 'auto_by_admin') {
+          if (!isCoachAssignedToSchedule(scheduleCheck, coachIdentity)) {
+            const err = new Error(
+              `Pelatih ${coachName || ''} belum disediakan atau tidak dijadwalkan bertugas di ${scheduleCheck.locName} pada hari ${scheduleCheck.dayName}.`
+            );
+            err.status = 400;
+            throw err;
+          }
+          const coachAssignedSlots = getCoachAssignmentSlots(scheduleCheck, coachIdentity);
+          const allowedSlotsForCoach =
+            Array.isArray(coachAssignedSlots) && coachAssignedSlots.length > 0
+              ? coachAssignedSlots
+              : scheduleCheck.slots;
+          if (!allowedSlotsForCoach.includes(startTime)) {
+            const err = new Error(
+              `Jam ${startTime} di luar jadwal yang disediakan Admin untuk ${coachName || 'pelatih'} di "${courtName || scheduleCheck.locName}" pada hari ${scheduleCheck.dayName}.`
+            );
+            err.status = 400;
+            throw err;
+          }
+        } else if (!scheduleCheck.slots.includes(startTime)) {
           const err = new Error(
             `Jam ${startTime} di luar jadwal operasional resmi Admin Volta untuk lapangan "${courtName || scheduleCheck.locName}". Silakan pilih jam latihan yang disediakan admin.`
+          );
+          err.status = 400;
+          throw err;
+        }
+      } else if (!juniorGroupSessionId && coachId && coachId !== 'auto_by_admin') {
+        // Untuk Out Basecamp / Pilihan Member: hanya boleh memilih Coach yang telah dimasukkan Admin di Operasional Basecamp
+        if (!isCoachConfiguredForSchedule(scheduleConfig, coachIdentity)) {
+          const err = new Error(
+            `Pelatih ${coachName || ''} belum disediakan oleh Admin pada Operasional Basecamp & Lapangan sehingga tidak tersedia untuk dipesan.`
           );
           err.status = 400;
           throw err;
@@ -184,21 +428,23 @@ router.post('/', requireAuth, async (req, res, next) => {
 
       // 1. Cek Ketersediaan Pelatih, Bentrok Jam, & Jeda Perjalanan 1 Jam Out Basecamp
       if (coachId && coachId !== 'auto_by_admin') {
-        const [schedRows] = await conn.execute(
-          'SELECT * FROM coach_schedules WHERE coach_id = ?',
-          [coachId]
-        );
-        if (schedRows.length > 0) {
-          const reqDay = new Date(`${date}T12:00:00`).getDay();
-          const hasMatchingSlot = schedRows.some(
-            (s) => Number(s.day_of_week) === reqDay && Boolean(s.is_available) && s.start_time <= startTime && s.end_time >= endTime
+        if (reqCourtType !== 'basecamp') {
+          const [schedRows] = await conn.execute(
+            'SELECT * FROM coach_schedules WHERE coach_id = ?',
+            [coachId]
           );
-          if (!hasMatchingSlot) {
-            const err = new Error(
-              `Pelatih ${coachName || ''} sedang tidak tersedia pada hari/jam ${startTime} - ${endTime} sesuai jadwal ketersediaannya.`
+          if (schedRows.length > 0) {
+            const reqDay = new Date(`${date}T12:00:00`).getDay();
+            const hasMatchingSlot = schedRows.some(
+              (s) => Number(s.day_of_week) === reqDay && Boolean(s.is_available) && s.start_time <= startTime && s.end_time >= endTime
             );
-            err.status = 400;
-            throw err;
+            if (!hasMatchingSlot) {
+              const err = new Error(
+                `Pelatih ${coachName || ''} sedang tidak tersedia pada hari/jam ${startTime} - ${endTime} sesuai jadwal ketersediaannya.`
+              );
+              err.status = 400;
+              throw err;
+            }
           }
         }
 
@@ -209,8 +455,13 @@ router.post('/', requireAuth, async (req, res, next) => {
 
         const coachConflict = coachRows.find((row) => {
           if (!isTimeOverlap(startTime, endTime, row.start_time, row.end_time)) return false;
-          // Peserta Junior Class Group di tanggal/jam/lapangan yang sama bergabung dalam 1 sesi kelas
-          if (isJuniorReq && isJuniorGroupBooking(row) && row.start_time === startTime) return false;
+          if (
+            isJuniorReq &&
+            isJuniorGroupBooking(row) &&
+            (juniorGroupSessionId
+              ? row.junior_group_session_id === juniorGroupSessionId
+              : row.start_time === startTime)
+          ) return false;
           return true;
         });
         if (coachConflict) {
@@ -222,7 +473,13 @@ router.post('/', requireAuth, async (req, res, next) => {
         }
 
         const travelConflict = coachRows.find((row) => {
-          if (isJuniorReq && isJuniorGroupBooking(row) && row.start_time === startTime) return false;
+          if (
+            isJuniorReq &&
+            isJuniorGroupBooking(row) &&
+            (juniorGroupSessionId
+              ? row.junior_group_session_id === juniorGroupSessionId
+              : row.start_time === startTime)
+          ) return false;
 
           const bCourtType = row.court_type || (row.court_id === 'out_basecamp' ? 'out_basecamp' : 'basecamp');
           const bLocationId = resolveLocationId({
@@ -268,7 +525,7 @@ router.post('/', requireAuth, async (req, res, next) => {
       }
 
       // 2. Cek kapasitas Junior Class (max 13 peserta) dan kapasitas lapangan & lokasi Basecamp (Kosek 4, Karya 2, Emerald 2)
-      if (isJuniorReq) {
+      if (isJuniorReq && !juniorGroupSessionId) {
         const [juniorRows] = await conn.execute(
           `SELECT id FROM bookings
            WHERE date = ? AND status = 'confirmed' AND start_time = ?
@@ -293,9 +550,9 @@ router.post('/', requireAuth, async (req, res, next) => {
         const overlappingCourt = courtRows.filter(
           (row) => isTimeOverlap(startTime, endTime, row.start_time, row.end_time) && !(isJuniorReq && isJuniorGroupBooking(row))
         );
-        if (overlappingCourt.length >= 2) {
+        if (!canFitCourtCapacity(overlappingCourt, bookingPackage || b)) {
           const err = new Error(
-            `Lapangan "${courtName}" sudah mencapai kapasitas maksimal (2 sesi latihan bersamaan) pada jam ${startTime} - ${endTime}. Silakan pilih lapangan lain atau jam lain.`
+            `Lapangan "${courtName}" sudah tidak memiliki kapasitas untuk paket ini pada jam ${startTime} - ${endTime}. Silakan pilih lapangan atau jam lain.`
           );
           err.status = 409;
           throw err;
@@ -340,30 +597,40 @@ router.post('/', requireAuth, async (req, res, next) => {
         }
       }
 
-      // 3. Jika booking menggunakan paket aktif, kurangi kuota secara atomik di dalam transaksi yang sama
-      if (packageDocId && b.deductPackageSession !== false) {
-        const [pkgRows] = await conn.execute(
-          'SELECT * FROM member_packages WHERE id = ? FOR UPDATE',
-          [packageDocId]
+      if ((reqCourtType === 'out_basecamp' || reqCourtType === 'member_court') && courtName) {
+        const [courtRows] = await conn.execute(
+          `SELECT * FROM bookings
+           WHERE date = ? AND status = 'confirmed'
+             AND (court_type IN ('out_basecamp', 'member_court') OR court_id IN ('out_basecamp', 'member_court'))
+             AND LOWER(TRIM(COALESCE(court_name, ''))) = LOWER(TRIM(?))
+             AND start_time < ? AND end_time > ?
+           FOR UPDATE`,
+          [date, courtName, endTime, startTime]
         );
-        if (pkgRows.length > 0) {
-          const pkg = pkgRows[0];
-          const currentRem = Number(pkg.remaining_sessions ?? pkg.session_count ?? 1);
-          if (currentRem <= 0 || pkg.status !== 'active') {
-            const err = new Error('Kuota sesi pada paket ini sudah habis atau belum aktif.');
-            err.status = 400;
-            throw err;
-          }
-          const newRem = Math.max(0, Math.round((currentRem - 1) * 10) / 10);
-          await conn.execute(
-            'UPDATE member_packages SET remaining_sessions = ?, used_sessions = used_sessions + 1, status = ? WHERE id = ?',
-            [newRem, newRem <= 0 ? 'completed' : 'active', packageDocId]
+        const overlappingCourt = courtRows.filter(
+          (row) => !(isJuniorReq && isJuniorGroupBooking(row))
+        );
+        const requestedPackage = bookingPackage || b;
+        if (!canUseCourtAtVenue(overlappingCourt, requestedPackage)) {
+          const err = new Error(
+            `Lokasi "${courtName}" sudah tidak memiliki kapasitas untuk paket ini pada jam ${startTime} - ${endTime}. Silakan pilih lokasi atau jam lain.`
           );
+          err.status = 409;
+          throw err;
         }
       }
 
+      // 3. Jika booking menggunakan paket aktif, kurangi kuota secara atomik di dalam transaksi yang sama
+      if (bookingPackage) {
+        const newRem = Math.max(0, Math.round((Number(bookingPackage.remaining_sessions) - 1) * 10) / 10);
+        await conn.execute(
+          'UPDATE member_packages SET remaining_sessions = ?, used_sessions = used_sessions + 1, status = ? WHERE id = ?',
+          [newRem, newRem <= 0 ? 'completed' : 'active', packageDocId]
+        );
+      }
+
       const id = crypto.randomUUID();
-      const userId = req.user.role === 'admin' && b.userId ? b.userId : req.user.uid;
+      const member = userRows[0];
 
       await conn.execute(
         `INSERT INTO bookings (
@@ -372,18 +639,19 @@ router.post('/', requireAuth, async (req, res, next) => {
           coach_id, coach_name, coach_email, coach_phone, coach_photo, coach_specialty,
           date, start_time, end_time, notes, training_level,
           court_type, court_id, court_location_id, court_name, court_location, court_address,
+          junior_group_session_id,
           environment, is_indoor, rain_policy, session_deduction, out_basecamp_description,
           court_status, status, payment_status, payment_method, payment_bank, paid_amount, paid_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, ?, 'assigned', 'confirmed', ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, ?, 'assigned', 'confirmed', ?, ?, ?, ?, ?)`,
         [
           id,
           userId,
-          b.userName || req.user.display_name || '',
-          b.userEmail || req.user.email || '',
-          b.userPhone || req.user.phone || '',
+          req.user.role === 'admin' ? b.userName || member.display_name : member.display_name,
+          req.user.role === 'admin' ? b.userEmail || member.email : member.email,
+          req.user.role === 'admin' ? b.userPhone || member.phone : member.phone,
           packageDocId || null,
-          b.packageId || null,
-          b.packageName || '',
+          bookingPackage?.package_id || (req.user.role === 'admin' ? b.packageId || null : null),
+          bookingPackage?.package_name || (req.user.role === 'admin' ? b.packageName || '' : ''),
           coachId || 'auto_by_admin',
           coachName || '',
           b.coachEmail || '',
@@ -399,8 +667,9 @@ router.post('/', requireAuth, async (req, res, next) => {
           courtId || '',
           reqLocationId,
           courtName || '',
-          b.courtLocation || '',
-          b.courtAddress || '',
+          juniorGroupVenue || b.courtLocation || '',
+          juniorGroupVenue || b.courtAddress || '',
+          juniorGroupSessionId,
           b.environment || 'outdoor',
           b.isIndoor ? 1 : 0,
           b.rainPolicy || '',
@@ -431,6 +700,18 @@ router.post('/', requireAuth, async (req, res, next) => {
         );
       }
 
+      await conn.execute(
+        `INSERT INTO notifications (id, type, title, message, booking_id, target_role, is_read, metadata_json)
+         VALUES (?, 'booking_new', ?, ?, ?, 'admin', 0, ?)`,
+        [
+          crypto.randomUUID(),
+          'Jadwal Sesi Latihan Baru Terkonfirmasi',
+          `${member.display_name || 'Member'} menjadwalkan sesi bersama Coach ${coachName || 'belum ditentukan'} di ${courtName || 'Lapangan Volta'} pada ${date} pukul ${startTime} - ${endTime}.`,
+          id,
+          JSON.stringify({ link: '/dashboard/all-bookings' }),
+        ]
+      );
+
       return id;
     });
 
@@ -444,16 +725,33 @@ router.patch('/:id/assign-court', requireAuth, requireRole('admin'), async (req,
   try {
     const { courtId, courtName, date, startTime, endTime } = req.body || {};
     await withTransaction(async (conn) => {
+      const [bookingRows] = await conn.execute(
+        'SELECT * FROM bookings WHERE id = ? FOR UPDATE',
+        [req.params.id]
+      );
+      if (bookingRows.length === 0) {
+        const err = new Error('Booking tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      const targetBooking = bookingRows[0];
       const [courtRows] = await conn.execute(
         "SELECT * FROM bookings WHERE court_id = ? AND date = ? AND status = 'confirmed' AND id != ? FOR UPDATE",
         [courtId, date, req.params.id]
       );
       const overlapping = courtRows.filter((row) =>
-        isTimeOverlap(startTime, endTime, row.start_time, row.end_time)
+        isTimeOverlap(startTime, endTime, row.start_time, row.end_time) &&
+        !(
+          isJuniorGroupBooking(targetBooking) &&
+          isJuniorGroupBooking(row) &&
+          (targetBooking.junior_group_session_id
+            ? row.junior_group_session_id === targetBooking.junior_group_session_id
+            : row.start_time === targetBooking.start_time)
+        )
       );
-      if (overlapping.length >= 2) {
+      if (!canFitCourtCapacity(overlapping, targetBooking)) {
         const err = new Error(
-          `Lapangan "${courtName}" sudah mencapai batas maksimal 2 sesi latihan pada jam ${startTime} - ${endTime}. Silakan pilih lapangan lain.`
+          `Lapangan "${courtName}" sudah tidak memiliki kapasitas untuk paket booking ini pada jam ${startTime} - ${endTime}. Silakan pilih lapangan lain.`
         );
         err.status = 409;
         throw err;
@@ -570,16 +868,12 @@ router.post('/:id/cancel', requireAuth, async (req, res, next) => {
 
       // Aturan Pembatalan Mandiri H-24 Jam sebelum sesi dimulai
       if (req.user.role !== 'admin') {
-        const sessionStart = new Date(`${booking.date}T${booking.start_time}:00`);
-        if (!Number.isNaN(sessionStart.getTime())) {
-          const diffHours = (sessionStart.getTime() - Date.now()) / (3600 * 1000);
-          if (diffHours < 24) {
-            const err = new Error(
-              'Pembatalan mandiri hanya dapat dilakukan maksimal H-24 jam sebelum jadwal dimulai. Hubungi Admin jika mendadak berhalangan.'
-            );
-            err.status = 400;
-            throw err;
-          }
+        if (!isMemberCancellationAllowed(booking.date, booking.start_time)) {
+          const err = new Error(
+            'Pembatalan mandiri hanya dapat dilakukan minimal 24 jam sebelum sesi dimulai (sebelum batas H-24 jam).'
+          );
+          err.status = 400;
+          throw err;
         }
       }
 
@@ -652,9 +946,17 @@ router.post('/:id/member-confirm', requireAuth, async (req, res, next) => {
         err.status = 400;
         throw err;
       }
+      if (
+        booking.status === 'completed_by_coach' &&
+        (booking.rain_condition === 'free_rain' || booking.rain_condition === 'half_rain')
+      ) {
+        const err = new Error('Sesi dengan laporan kendala hujan sedang menunggu verifikasi manual Admin terlebih dahulu.');
+        err.status = 400;
+        throw err;
+      }
 
       await conn.execute(
-        'UPDATE bookings SET member_confirmed_at = COALESCE(member_confirmed_at, NOW()) WHERE id = ?',
+        "UPDATE bookings SET status = 'completed', member_confirmed_at = COALESCE(member_confirmed_at, NOW()), completed_at = COALESCE(completed_at, NOW()) WHERE id = ?",
         [req.params.id]
       );
 
@@ -669,6 +971,23 @@ router.post('/:id/member-confirm', requireAuth, async (req, res, next) => {
           JSON.stringify({ link: '/dashboard/all-bookings' }),
         ]
       );
+
+      if (booking.coach_id && booking.coach_id !== 'auto_by_admin') {
+        await conn.execute(
+          `INSERT INTO notifications (id, type, title, message, booking_id, coach_id, coach_name, target_role, user_id, is_read, metadata_json)
+           VALUES (?, 'MEMBER_SESSION_CONFIRMED', ?, ?, ?, ?, ?, 'coach', ?, 0, ?)`,
+          [
+            crypto.randomUUID(),
+            'Member Konfirmasi Sesi Berakhir',
+            `${booking.user_name || req.user.display_name || 'Member'} telah mengonfirmasi bahwa sesi latihan pada ${booking.date} (${booking.start_time} - ${booking.end_time}) telah selesai.`,
+            booking.id,
+            booking.coach_id,
+            booking.coach_name || '',
+            booking.coach_id,
+            JSON.stringify({ link: '/dashboard/coach-sessions' }),
+          ]
+        );
+      }
     });
     res.json({ success: true });
   } catch (err) {
@@ -696,6 +1015,17 @@ router.post('/:id/report-completed', requireAuth, requireRole('coach', 'admin'),
         throw err;
       }
       const booking = rows[0];
+
+      if (req.user.role !== 'admin' && booking.coach_id !== req.user.uid) {
+        const err = new Error('Anda hanya dapat melaporkan sesi yang ditugaskan kepada Anda.');
+        err.status = 403;
+        throw err;
+      }
+      if (booking.status !== 'confirmed') {
+        const err = new Error('Hanya booking terkonfirmasi yang dapat dilaporkan selesai.');
+        err.status = 400;
+        throw err;
+      }
 
       await conn.execute(
         `UPDATE bookings

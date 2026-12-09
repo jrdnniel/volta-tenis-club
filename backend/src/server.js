@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 
 import authRoutes from './routes/auth.js';
@@ -14,8 +15,12 @@ import packagesRoutes from './routes/packages.js';
 import memberPackagesRoutes from './routes/memberPackages.js';
 import duesRoutes from './routes/dues.js';
 import bookingsRoutes from './routes/bookings.js';
+import juniorGroupSessionsRoutes from './routes/juniorGroupSessions.js';
 import notificationsRoutes from './routes/notifications.js';
+import newsRoutes from './routes/news.js';
+import galleryRoutes from './routes/gallery.js';
 import { query } from './config/db.js';
+import { verifyProofAccess } from './utils/privateProofs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
@@ -32,8 +37,20 @@ app.use(
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Static uploaded files (avatars)
-app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
+const uploadsDir = path.resolve(__dirname, '../uploads');
+const proofsDir = path.join(uploadsDir, 'proofs');
+
+app.use('/uploads/avatars', express.static(path.join(uploadsDir, 'avatars')));
+app.use('/uploads/landing', express.static(path.join(uploadsDir, 'landing')));
+app.get('/uploads/proofs/:filename', (req, res, next) => {
+  const filename = req.params.filename;
+  if (!verifyProofAccess({ filename, expires: req.query.expires, signature: req.query.sig })) {
+    return res.status(403).json({ error: 'Tautan bukti pembayaran tidak valid atau telah kedaluwarsa.' });
+  }
+  return res.sendFile(path.join(proofsDir, filename), (err) => {
+    if (err) next(err);
+  });
+});
 
 app.get('/api/health', async (_req, res) => {
   try {
@@ -54,7 +71,10 @@ app.use('/api/packages', packagesRoutes);
 app.use('/api/member-packages', memberPackagesRoutes);
 app.use('/api/dues', duesRoutes);
 app.use('/api/bookings', bookingsRoutes);
+app.use('/api/junior-group-sessions', juniorGroupSessionsRoutes);
 app.use('/api/notifications', notificationsRoutes);
+app.use('/api/news', newsRoutes);
+app.use('/api/gallery', galleryRoutes);
 
 app.use((err, _req, res, _next) => {
   const status = err.status || 500;

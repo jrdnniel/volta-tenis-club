@@ -47,17 +47,20 @@ const MyDuesPage = () => {
   const { userProfile } = useAuth();
   const [dues, setDues] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [tab, setTab] = useState('unpaid'); // 'unpaid' | 'paid' | 'all'
   const [copiedBank, setCopiedBank] = useState('');
 
   const fetchData = async () => {
     if (!userProfile?.uid) return;
     setLoading(true);
+    setLoadError('');
     try {
       const duesData = await getUserDues(userProfile.uid);
       setDues(duesData);
     } catch (err) {
       console.error('Error fetching dues:', err);
+      setLoadError(err?.message || 'Gagal memuat data pembayaran. Silakan coba lagi.');
     } finally {
       setLoading(false);
     }
@@ -117,89 +120,89 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
   }
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-16 font-sans">
-      {/* ========================================================
-          HEADER UTAMA (RAPI & PROPOSIONAL)
-          ======================================================== */}
+    <div className="space-y-6 max-w-6xl mx-auto pb-16">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Iuran Saya
+          <h1 className="text-2xl sm:text-3xl font-medium text-[#181A18] tracking-tight">
+            Pembayaran
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
-            Pantau status tagihan pembayaran paket pelatihan dan riwayat iuran keanggotaan Anda di Volta Tenis Club.
+          <p className="text-sm text-[#666B66] mt-1 max-w-2xl leading-relaxed">
+            Pantau status pembayaran paket pelatihan dan riwayat transaksi keanggotaan Anda di Volta Tenis Club.
           </p>
         </div>
 
-        {/* Action Header Bersih Horizontal */}
+        {loadError && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {loadError}
+            <button type="button" onClick={fetchData} className="ml-3 font-semibold underline">
+              Coba lagi
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto">
-          {/* Status Singkat Member */}
-          <div className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-100 rounded-xl text-xs font-bold text-slate-700 border border-slate-200/80 shadow-2xs">
-            <HiShieldCheck className="w-4 h-4 text-emerald-700" />
-            <span>Member: <strong className="text-slate-900">{userProfile?.displayName || 'Aktif'}</strong></span>
+          <div className="inline-flex items-center gap-2 px-3 h-9 bg-[#F0EEE8] rounded-lg text-xs font-medium text-[#525652] border border-[rgba(24,26,24,0.09)]">
+            <HiShieldCheck className="w-4 h-4 text-[#163D2B]" />
+            <span>Member: <strong className="text-[#181A18] font-medium">{userProfile?.displayName || 'Aktif'}</strong></span>
           </div>
 
-          {/* Tombol Beli Paket Baru */}
           <Link
             to="/dashboard/booking?action=order"
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold shadow-xs hover:shadow transition-all cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 h-9 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
-            <HiPlus className="w-4 h-4 stroke-[2]" />
+            <HiPlus className="w-4 h-4" />
             <span>Beli Paket Latihan</span>
           </Link>
         </div>
       </div>
 
-      {/* ========================================================
-          PANDUAN PEMBAYARAN & NOMOR REKENING RESMI KLUB
-          (Nomor Rekening Ditulis Langsung di Bagian Ini)
-          ======================================================== */}
-      <div className="p-5 bg-gradient-to-br from-emerald-50/90 via-teal-50/60 to-emerald-50/90 border border-emerald-200/90 rounded-2xl shadow-2xs space-y-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-xs mt-0.5">
+      {/* Panduan Pembayaran & Nomor Rekening Resmi Klub */}
+      <div className="p-5 bg-[#EEF4F0] border border-[#BDD3C5] rounded-xl space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-lg bg-[#163D2B] text-white flex items-center justify-center shrink-0 mt-0.5">
             <HiInformationCircle className="w-5 h-5" />
           </div>
-          <div className="text-xs text-emerald-950 leading-relaxed flex-1">
-            <p className="font-bold text-sm text-emerald-900">Cara Melunasi Tagihan Paket</p>
-            <p className="text-emerald-800 mt-0.5">
-              Setelah memesan paket, lakukan transfer ke salah satu rekening resmi klub di bawah ini, lalu tekan tombol <strong className="text-emerald-950">Kirim Bukti via WhatsApp</strong> pada tagihan Anda. Admin akan memverifikasi dan mengubah status menjadi <strong className="text-emerald-950">Lunas</strong> agar kuota latihan langsung aktif.
+          <div className="text-xs text-[#181A18] leading-relaxed flex-1">
+            <p className="font-semibold text-sm text-[#163D2B]">Panduan Pembayaran Paket</p>
+            <p className="text-[#525652] mt-0.5">
+              Setelah memesan paket, lakukan transfer ke rekening resmi klub di bawah ini, lalu tekan tombol <strong className="text-[#181A18]">Kirim Bukti via WhatsApp</strong> pada transaksi Anda. Admin akan memverifikasi dan mengubah status menjadi <strong className="text-[#181A18]">Lunas</strong> agar kuota latihan aktif.
             </p>
           </div>
         </div>
 
-        {/* Daftar Nomor Rekening Ditulis Langsung (Hanya BCA) */}
-        <div className="pt-2.5 border-t border-emerald-200/70">
+        <div className="pt-3 border-t border-[#BDD3C5]">
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900/80 flex items-center gap-1.5">
-              <HiCreditCard className="w-4 h-4 text-emerald-700" />
-              <span>Rekening Resmi Transfer Klub (a.n. Volta Tenis Club)</span>
+            <span className="text-xs font-medium text-[#163D2B] flex items-center gap-1.5">
+              <HiCreditCard className="w-4 h-4" />
+              <span>Rekening resmi transfer klub (a.n. Volta Tenis Club)</span>
             </span>
           </div>
 
           <div className="max-w-md">
-            <div className="bg-white/95 rounded-xl border border-emerald-200/90 px-4 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+            <div className="bg-white rounded-lg border border-[#BDD3C5] px-4 py-2.5 flex items-center justify-between gap-3">
               <div>
-                <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide block">
-                  Bank BCA &bull; a.n. Volta Tenis Club
+                <span className="text-xs font-medium text-[#163D2B] block">
+                  Bank BCA · a.n. Volta Tenis Club
                 </span>
-                <p className="text-sm font-bold font-mono text-slate-900 tracking-wide mt-0.5">
+                <p className="text-sm font-semibold font-mono tabular-nums text-[#181A18] mt-0.5">
                   8001234567
                 </p>
               </div>
 
               <button
+                type="button"
                 onClick={() => handleCopy('8001234567', 'BCA')}
-                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-800 transition-all cursor-pointer"
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-[#EEF4F0] hover:bg-[#E0ECE4] border border-[#BDD3C5] text-xs font-medium text-[#163D2B] transition-colors cursor-pointer"
                 title="Salin nomor rekening BCA"
               >
                 {copiedBank === 'BCA' ? (
                   <>
-                    <HiCheck className="w-3.5 h-3.5 text-emerald-700" />
+                    <HiCheck className="w-3.5 h-3.5" />
                     <span>Tersalin</span>
                   </>
                 ) : (
                   <>
-                    <HiDocumentDuplicate className="w-3.5 h-3.5 text-emerald-600" />
+                    <HiDocumentDuplicate className="w-3.5 h-3.5" />
                     <span>Salin No. Rekening</span>
                   </>
                 )}
@@ -209,25 +212,21 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
         </div>
       </div>
 
-      {/* ========================================================
-          2 KARTU STATISTIK RINGKASAN (FONT & ANGKA SEIMBANG)
-          ======================================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
-        {/* Kartu 1: IURAN LUNAS */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:border-emerald-700/40 hover:shadow-sm transition-all duration-200 flex flex-col justify-between">
+      {/* 2 Kartu Statistik Ringkasan */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+        <div className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-5 shadow-[0_1px_2px_rgba(24,26,24,0.04)] flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold tracking-wider uppercase text-slate-500">
-              IURAN LUNAS
+            <span className="text-xs font-medium text-[#525652]">
+              Pembayaran lunas
             </span>
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-              <HiCheckCircle className="w-5 h-5" />
-            </div>
+            <HiCheckCircle className="w-4 h-4 text-[#163D2B]" />
           </div>
           <div>
-            <p className="text-sm font-semibold text-slate-700 mt-1">
-              <strong className="text-emerald-700 font-bold">{paidCount}</strong> Tagihan Terbayar Lunas
+            <p className="text-sm font-medium text-[#525652] mt-1">
+              <strong className="text-2xl font-mono tabular-nums font-medium text-[#181A18] mr-1.5">{paidCount}</strong>
+              Pembayaran terverifikasi
             </p>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-[#666B66] mt-0.5">
               Seluruh kewajiban pembayaran telah terverifikasi lunas
             </p>
           </div>
@@ -245,7 +244,7 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
           </div>
           <div>
             <p className="text-sm font-semibold text-slate-700 mt-1">
-              <strong className="text-amber-700 font-bold">{unpaidCount}</strong> Tagihan Menunggu Pelunasan
+              <strong className="text-amber-700 font-bold">{unpaidCount}</strong> Pembayaran Menunggu Verifikasi
             </p>
             <p className="text-xs text-slate-400 mt-0.5">
               Kirim bukti transfer ke WhatsApp Admin untuk konfirmasi lunas
@@ -261,23 +260,23 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
         {[
           { key: 'unpaid', label: 'Belum Lunas', count: unpaidCount },
           { key: 'paid', label: 'Riwayat Lunas', count: paidCount },
-          { key: 'all', label: 'Semua Tagihan', count: dues.length },
+          { key: 'all', label: 'Semua Pembayaran', count: dues.length },
         ].map((t) => {
           const active = tab === t.key;
           return (
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+              className={`flex items-center gap-2 px-4 h-9 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 active
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+                  ? 'bg-[#181A18] text-white'
+                  : 'bg-white text-[#525652] hover:bg-[#F0EEE8] border border-[rgba(24,26,24,0.09)]'
               }`}
             >
               <span>{t.label}</span>
               <span
-                className={`text-xs px-2 py-0.5 rounded-full font-extrabold ${
-                  active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                className={`text-xs px-1.5 py-0.5 rounded-md font-mono tabular-nums font-medium ${
+                  active ? 'bg-white/15 text-white' : 'bg-[#F0EEE8] text-[#181A18]'
                 }`}
               >
                 {t.count}
@@ -287,33 +286,31 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
         })}
       </div>
 
-      {/* ========================================================
-          DAFTAR KARTU TAGIHAN (HILANGKAN TOMBOL NO.REK)
-          ======================================================== */}
+      {/* Daftar pembayaran */}
       <div className="space-y-4">
         {displayedDues.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-xs">
+          <div className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-12 text-center">
             {tab === 'unpaid' ? (
               <>
-                <HiCheckCircle className="w-16 h-16 text-emerald-400 mx-auto mb-3" />
-                <h3 className="text-lg font-bold text-slate-900 mb-1">Semua Iuran Telah Lunas</h3>
-                <p className="text-slate-500 text-xs max-w-sm mx-auto mb-5">
-                  Hebat! Tidak ada tagihan paket yang tertunda saat ini. Anda dapat membeli paket latihan baru kapan saja.
+                <HiCheckCircle className="w-12 h-12 text-[#163D2B] mx-auto mb-3" />
+                <h3 className="text-base font-medium text-[#181A18] mb-1">Semua Pembayaran Telah Lunas</h3>
+                <p className="text-[#666B66] text-xs max-w-sm mx-auto mb-5">
+                  Tidak ada pembayaran paket yang tertunda saat ini. Anda dapat membeli paket latihan baru kapan saja.
                 </p>
                 <Link
                   to="/dashboard/booking?action=order"
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold shadow-xs transition-all"
+                  className="inline-flex items-center gap-1.5 px-4 h-9 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-xs font-medium transition-colors"
                 >
-                  <HiPlus className="w-4 h-4 stroke-[2]" />
+                  <HiPlus className="w-4 h-4" />
                   <span>Pesan Paket Pelatihan Baru</span>
                 </Link>
               </>
             ) : (
               <>
-                <HiClock className="w-16 h-16 text-slate-300 mx-auto mb-3" />
-                <h3 className="text-lg font-bold text-slate-900 mb-1">Belum Ada Riwayat Pembayaran</h3>
-                <p className="text-slate-500 text-xs max-w-sm mx-auto">
-                  Catatan transaksi pembayaran iuran Anda yang telah lunas akan tersimpan rapi di sini.
+                <HiClock className="w-12 h-12 text-[#9FA49F] mx-auto mb-3" />
+                <h3 className="text-base font-medium text-[#181A18] mb-1">Belum Ada Riwayat Pembayaran</h3>
+                <p className="text-[#666B66] text-xs max-w-sm mx-auto">
+                  Catatan transaksi pembayaran yang telah lunas akan tersimpan di sini.
                 </p>
               </>
             )}
@@ -326,43 +323,40 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
             return (
               <div
                 key={item.id}
-                className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs hover:border-slate-300 hover:shadow-sm transition-all duration-200"
+                className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-5 sm:p-6 shadow-[0_1px_2px_rgba(24,26,24,0.04)] hover:border-[rgba(24,26,24,0.18)] transition-colors"
               >
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-                  {/* Bagian Konten Kiri */}
                   <div className="min-w-0 space-y-2.5 flex-1">
-                    {/* Header Status & Kategori */}
                     <div className="flex items-center gap-2 flex-wrap">
                       {isLunas ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          <HiCheckCircle className="w-4 h-4 text-emerald-700" />
-                          <span>PEMBAYARAN BERHASIL (LUNAS)</span>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#EEF4F0] text-[#163D2B] border border-[#BDD3C5]">
+                          <HiCheckCircle className="w-3.5 h-3.5 text-[#163D2B]" />
+                          <span>Pembayaran berhasil (lunas)</span>
                         </span>
                       ) : item.paymentStatus === 'rejected' ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-red-50 text-red-700 border border-red-200">
-                          <span>TIDAK VALID • SILAKAN UNGGAH ULANG BUKTI</span>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]">
+                          <span>Tidak valid · unggah ulang bukti</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-50 text-amber-900 border border-amber-300">
-                          <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                          <span>MENUNGGU VERIFIKASI ADMIN</span>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#FFFBEB] text-[#92400E] border border-[#E5CFA0]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
+                          <span>Menunggu verifikasi admin</span>
                         </span>
                       )}
 
-                      <span className="text-xs px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-semibold border border-slate-200/80">
+                      <span className="text-xs px-2.5 py-0.5 rounded-md bg-[#F0EEE8] text-[#525652] font-medium border border-[rgba(24,26,24,0.08)]">
                         {formatCategoryName(item.packageCategory)}
                       </span>
                     </div>
 
-                    {/* Judul Paket */}
                     <div>
-                      <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                      <h3 className="text-base sm:text-lg font-medium text-[#181A18] tracking-tight">
                         {item.packageName}
                       </h3>
 
                       {isMonthlyFee ? (
                         <p className="text-xs text-slate-500 mt-0.5">
-                          Iuran Keanggotaan Bulanan • Pemeliharaan Fasilitas & Basecamp Klub
+                          Keanggotaan Bulanan • Pemeliharaan Fasilitas & Basecamp Klub
                         </p>
                       ) : (
                         <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 mt-1">
@@ -428,7 +422,7 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
                   <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-3 pt-3 lg:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
                     <div className="text-left sm:text-right">
                       <span className="text-[11px] font-medium text-slate-400 block">
-                        Total Tagihan
+                        Total Pembayaran
                       </span>
                       <p className="text-base font-bold text-slate-900 tracking-tight">
                         {formatCurrency(item.amount)}

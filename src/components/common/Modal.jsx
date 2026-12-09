@@ -12,7 +12,9 @@ const Modal = ({ isOpen, onClose, title, children, size = 'md' }) => {
   };
 
   useEffect(() => {
-    const handleEsc = (e) => { if (e.key === 'Escape') onClose(); };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
     if (isOpen) {
       document.addEventListener('keydown', handleEsc);
       document.body.style.overflow = 'hidden';
@@ -28,18 +30,26 @@ const Modal = ({ isOpen, onClose, title, children, size = 'md' }) => {
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-overlay"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#181A18]/45 animate-overlay"
       onClick={(e) => e.target === overlayRef.current && onClose()}
     >
-      <div className={`bg-white rounded-xl shadow-xl w-full ${sizes[size]} max-h-[90vh] flex flex-col animate-in`}>
+      <div
+        className={`bg-white rounded-2xl border border-[rgba(24,26,24,0.1)] shadow-[0_16px_40px_rgba(24,26,24,0.14)] w-full ${sizes[size]} max-h-[90vh] flex flex-col animate-in`}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">{title}</h2>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(24,26,24,0.08)]">
+          <h2 className="text-base sm:text-lg font-medium text-[#181A18] tracking-tight">
+            {title}
+          </h2>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+            aria-label="Tutup dialog"
+            className="w-8 h-8 rounded-lg text-[#666B66] hover:text-[#181A18] hover:bg-[#F0EEE8] flex items-center justify-center transition-colors cursor-pointer"
           >
-            <HiXMark className="w-5 h-5" />
+            <HiXMark className="w-4 h-4" />
           </button>
         </div>
         {/* Body */}

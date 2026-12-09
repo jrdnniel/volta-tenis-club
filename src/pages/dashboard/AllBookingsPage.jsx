@@ -178,16 +178,17 @@ const AllBookingsPage = () => {
   const handleAdjustRemainingSessions = async (pkg) => {
     const currentRemaining = pkg.remainingSessions ?? pkg.sessionCount ?? 1;
     const input = window.prompt(
-      `Sesuaikan sisa kuota sesi untuk member "${pkg.userName}" (${pkg.packageName}):\n(Boleh angka desimal, mis. 0.5 untuk setengah sesi)`,
+      `Sesuaikan sisa kuota sesi untuk member "${pkg.userName}" (${pkg.packageName}):`,
       String(currentRemaining)
     );
     if (input === null) return;
 
-    const newSessions = Math.round((parseFloat(String(input).replace(',', '.')) || 0) * 10) / 10;
-    if (isNaN(newSessions) || newSessions < 0) {
-      alert('Masukkan jumlah sesi yang valid (angka 0 atau lebih).');
+    const newSessions = parseFloat(String(input).replace(',', '.'));
+    if (Number.isNaN(newSessions) || newSessions < 0) {
+      alert('Sisa kuota paket tidak boleh kurang dari 0 sesi.');
       return;
     }
+    const roundedSessions = Math.round(newSessions * 10) / 10;
 
     const reason = window.prompt(
       'Alasan penyesuaian kuota (contoh: kompensasi hujan, koreksi kehadiran, dll):',
@@ -196,12 +197,12 @@ const AllBookingsPage = () => {
 
     try {
       const adminUid = userProfile?.uid || currentUser?.uid || null;
-      await updatePackageRemainingSessions(pkg.id, newSessions, reason, adminUid);
+      await updatePackageRemainingSessions(pkg.id, roundedSessions, reason, adminUid);
 
       if (pkg.userId) {
         await createNotification({
           title: 'Penyesuaian Kuota Sesi Latihan',
-          message: `Admin telah memperbarui kuota sesi paket "${pkg.packageName}" Anda menjadi ${newSessions} sesi. Catatan: ${reason || '-'}.`,
+          message: `Admin telah memperbarui kuota sesi paket "${pkg.packageName}" Anda menjadi ${roundedSessions} sesi. Catatan: ${reason || '-'}.`,
           type: 'session_adjusted',
           userId: pkg.userId,
           role: 'member',
@@ -209,7 +210,7 @@ const AllBookingsPage = () => {
         });
       }
 
-      setSuccess(`Kuota sesi ${pkg.userName} berhasil diubah menjadi ${newSessions} sesi.`);
+      setSuccess(`Kuota sesi ${pkg.userName} berhasil diubah menjadi ${roundedSessions} sesi.`);
       await fetchBookingsAndCourts();
       setTimeout(() => setSuccess(''), 4000);
     } catch (err) {
@@ -584,23 +585,23 @@ const AllBookingsPage = () => {
           )}
 
           {/* Controls: Search Bar & View Mode Toggle */}
-          <div className="space-y-3.5 bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+          <div className="space-y-3.5 bg-white p-4 rounded-xl border border-[rgba(24,26,24,0.09)] shadow-[0_1px_2px_rgba(24,26,24,0.04)]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               {/* Search Bar Real-Time */}
               <div className="relative flex-1 max-w-md">
-                <HiMagnifyingGlass className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <HiMagnifyingGlass className="w-4 h-4 text-[#666B66] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Cari nama member, pelatih, lapangan, atau tanggal..."
+                  placeholder="Cari nama member, pelatih, lapangan, atau tanggal"
                   value={bookingSearch}
                   onChange={(e) => setBookingSearch(e.target.value)}
-                  className="w-full pl-9 pr-9 py-2 bg-slate-50/70 hover:bg-white focus:bg-white rounded-xl border border-slate-200 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
+                  className="w-full pl-9 pr-9 h-9 bg-[#F7F6F2] hover:bg-white focus:bg-white rounded-lg border border-[rgba(24,26,24,0.14)] text-xs sm:text-sm text-[#181A18] placeholder:text-[#666B66] focus:outline-none focus:border-[#163D2B] transition-colors"
                 />
                 {bookingSearch && (
                   <button
                     type="button"
                     onClick={() => setBookingSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#666B66] hover:text-[#181A18] p-0.5 rounded-md cursor-pointer"
                     title="Hapus pencarian"
                   >
                     <HiXMark className="w-4 h-4" />
@@ -610,56 +611,56 @@ const AllBookingsPage = () => {
 
               {/* View Mode Switcher (Kartu Rinci vs Tabel Ringkas) */}
               <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-                <span className="text-xs text-slate-400 font-semibold hidden md:inline">Tampilan:</span>
-                <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+                <span className="text-xs text-[#666B66] font-medium hidden md:inline">Tampilan:</span>
+                <div className="flex items-center bg-[#F0EEE8] p-1 rounded-lg border border-[rgba(24,26,24,0.09)]">
                   <button
                     type="button"
                     onClick={() => setBookingViewMode('cards')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
+                    className={`px-3 h-7 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                       bookingViewMode === 'cards'
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-500 hover:text-slate-900'
+                        ? 'bg-white text-[#181A18] border border-[rgba(24,26,24,0.09)]'
+                        : 'text-[#525652] hover:text-[#181A18]'
                     }`}
                   >
-                    <HiSquares2X2 className="w-4 h-4" />
-                    <span>Kartu Rinci</span>
+                    <HiSquares2X2 className="w-3.5 h-3.5" />
+                    <span>Kartu rinci</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setBookingViewMode('table')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
+                    className={`px-3 h-7 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                       bookingViewMode === 'table'
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-500 hover:text-slate-900'
+                        ? 'bg-white text-[#181A18] border border-[rgba(24,26,24,0.09)]'
+                        : 'text-[#525652] hover:text-[#181A18]'
                     }`}
                   >
-                    <HiTableCells className="w-4 h-4" />
-                    <span>Tabel Ringkas</span>
+                    <HiTableCells className="w-3.5 h-3.5" />
+                    <span>Tabel ringkas</span>
                   </button>
                 </div>
               </div>
             </div>
 
             {/* Status Tabs: Belum Selesai vs Selesai (Konfirmasi Coach) vs Dibatalkan */}
-            <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-              <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1">
-                <HiAdjustmentsHorizontal className="w-4 h-4 text-slate-400" />
+            <div className="flex flex-wrap items-center gap-2 border-t border-[rgba(24,26,24,0.08)] pt-3">
+              <span className="text-xs font-medium text-[#525652] mr-1 flex items-center gap-1">
+                <HiAdjustmentsHorizontal className="w-4 h-4 text-[#666B66]" />
                 Status:
               </span>
 
               <button
                 type="button"
                 onClick={() => setFilter('all')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3 h-8 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                   filter === 'all'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                    ? 'bg-[#181A18] text-white'
+                    : 'bg-white text-[#525652] hover:bg-[#F0EEE8] border border-[rgba(24,26,24,0.12)]'
                 }`}
               >
-                <span>Semua Status</span>
+                <span>Semua status</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-xs ${
-                    filter === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                  className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-xs ${
+                    filter === 'all' ? 'bg-white/15 text-white' : 'bg-[#F0EEE8] text-[#181A18]'
                   }`}
                 >
                   {bookings.length}
@@ -669,18 +670,18 @@ const AllBookingsPage = () => {
               <button
                 type="button"
                 onClick={() => setFilter('belum_selesai')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3 h-8 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                   filter === 'belum_selesai'
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-200'
+                    ? 'bg-[#92400E] text-white'
+                    : 'bg-[#FFFBEB] text-[#92400E] hover:bg-[#FEF3C7] border border-[#E5CFA0]'
                 }`}
               >
-                <span>Belum Selesai</span>
+                <span>Belum selesai</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-xs ${
+                  className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-xs ${
                     filter === 'belum_selesai'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-amber-200/80 text-amber-950 font-bold'
+                      ? 'bg-white/15 text-white'
+                      : 'bg-white/80 text-[#7C5314]'
                   }`}
                 >
                   {belumSelesaiCount}
@@ -690,42 +691,42 @@ const AllBookingsPage = () => {
               <button
                 type="button"
                 onClick={() => setFilter('selesai')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3 h-8 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                   filter === 'selesai'
-                    ? 'bg-emerald-800 text-white shadow-xs'
-                    : 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100 border border-emerald-200'
+                    ? 'bg-[#163D2B] text-white'
+                    : 'bg-[#EEF4F0] text-[#163D2B] hover:bg-[#E0ECE4] border border-[#BDD3C5]'
                 }`}
               >
-                <span>Selesai (Konfirmasi Coach)</span>
+                <span>Selesai (konfirmasi coach)</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-xs ${
+                  className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-xs ${
                     filter === 'selesai'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-emerald-200/80 text-emerald-950 font-bold'
+                      ? 'bg-white/15 text-white'
+                      : 'bg-white/80 text-[#163D2B]'
                   }`}
                 >
                   {selesaiCount}
                 </span>
                 {pendingReportCount > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-blue-500 animate-ping" title="Ada laporan selesai perlu konfirmasi"></span>
+                  <span className="w-2 h-2 rounded-full bg-[#0369A1]" title="Ada laporan selesai perlu konfirmasi" />
                 )}
               </button>
 
               <button
                 type="button"
                 onClick={() => setFilter('dibatalkan')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3 h-8 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                   filter === 'dibatalkan'
-                    ? 'bg-red-700 text-white shadow-xs'
-                    : 'bg-red-50 text-red-800 hover:bg-red-100 border border-red-200'
+                    ? 'bg-[#DC2626] text-white'
+                    : 'bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2] border border-[#FECACA]'
                 }`}
               >
                 <span>Dibatalkan</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-xs ${
+                  className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-xs ${
                     filter === 'dibatalkan'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-red-200/80 text-red-950 font-bold'
+                      ? 'bg-white/15 text-white'
+                      : 'bg-white/80 text-[#B91C1C]'
                   }`}
                 >
                   {dibatalkanCount}
@@ -853,44 +854,51 @@ const AllBookingsPage = () => {
                     }`}
                   >
                     {/* Header Strip: Tanggal, Waktu, Paket & Status */}
-                    <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                      {/* Left: Info Jadwal & Paket */}
-                      <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 min-w-0">
-                        {/* Tanggal */}
-                        <div className="flex items-center gap-1.5 text-slate-900 font-bold text-xs sm:text-sm bg-white px-2.5 py-1 rounded-lg border border-slate-200/80 shadow-2xs">
-                          <HiCalendarDays className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <div className="px-4 py-3 bg-[#F7F6F2] border-b border-[rgba(24,26,24,0.08)] flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 text-[#181A18] font-mono tabular-nums font-medium text-xs sm:text-sm bg-white px-2.5 py-1 rounded-md border border-[rgba(24,26,24,0.09)]">
+                          <HiCalendarDays className="w-4 h-4 text-[#163D2B] shrink-0" />
                           <span>{formatBookingDate(booking.date)}</span>
                         </div>
 
-                        {/* Jam */}
-                        <div className="flex items-center gap-1 text-xs font-semibold text-slate-600 bg-white px-2 py-1 rounded-lg border border-slate-200/80 shadow-2xs">
-                          <HiClock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <div className="flex items-center gap-1 text-xs font-mono tabular-nums font-medium text-[#525652] bg-white px-2.5 py-1 rounded-md border border-[rgba(24,26,24,0.09)]">
+                          <HiClock className="w-3.5 h-3.5 text-[#666B66] shrink-0" />
                           <span>{booking.startTime} – {booking.endTime} WIB</span>
                         </div>
 
-                        {/* Paket Sesi */}
                         {(booking.packageName || booking.trainingLevel) && (
-                          <span className="text-xs font-semibold px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200/60 truncate max-w-[220px] sm:max-w-none">
+                          <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-[#EEF4F0] text-[#163D2B] border border-[#BDD3C5] truncate max-w-[220px] sm:max-w-none">
                             {booking.packageName || booking.trainingLevel}
                           </span>
                         )}
 
-                        {/* Status Bayar */}
                         {booking.paymentStatus === 'paid' && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200/60">
-                            Lunas {booking.paymentBank ? `• ${booking.paymentBank.toUpperCase()}` : ''}
+                          <span className="text-xs font-medium px-2 py-1 rounded-md bg-[#F0F7FF] text-[#075985] border border-[#0369A1]/20">
+                            Lunas {booking.paymentBank ? `· ${booking.paymentBank.toUpperCase()}` : ''}
                           </span>
                         )}
                       </div>
 
-                      {/* Right: Badge Status & Warning Alert */}
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
                         {isCoachAuto && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold uppercase bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
-                            Perlu Ditugaskan Coach
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#FFFBEB] text-[#92400E] border border-[#E5CFA0]">
+                            Perlu ditugaskan coach
                           </span>
                         )}
-                        <StatusChip status={booking.status} />
+                        <StatusChip
+                          status={
+                            booking.status === BOOKING_STATUS.COMPLETED_BY_COACH &&
+                            (booking.rainCondition === 'free_rain' ||
+                              booking.rainCondition === 'half_rain')
+                              ? 'reported_rain'
+                              : booking.status
+                          }
+                        />
+                        {booking.status === BOOKING_STATUS.COMPLETED &&
+                          (booking.rainCondition === 'free_rain' ||
+                            booking.rainCondition === 'half_rain') && (
+                            <StatusChip status={booking.rainCondition} />
+                          )}
                       </div>
                     </div>
 
@@ -1139,7 +1147,7 @@ const AllBookingsPage = () => {
                             {booking.coachName || 'Belum dipilih'}
                           </span>
                           {isCoachAuto && (
-                            <span className="inline-block mt-0.5 text-[10px] font-bold uppercase text-amber-900 bg-amber-100 px-1.5 py-0.2 rounded border border-amber-300">
+                            <span className="inline-block mt-0.5 text-[11px] font-medium text-[#92400E] bg-[#FFFBEB] px-1.5 py-0.5 rounded border border-[#E5CFA0]">
                               Perlu Ditugaskan
                             </span>
                           )}
@@ -1149,31 +1157,31 @@ const AllBookingsPage = () => {
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-1 mb-0.5">
                             {booking.courtType === 'member_court' ? (
-                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-teal-100 text-teal-800">
+                              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[#F0F7FF] text-[#075985] border border-[#BAE6FD]">
                                 Pilihan Member
                               </span>
                             ) : booking.courtType === 'out_basecamp' ? (
-                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-purple-100 text-purple-800">
+                              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[#F6EDE7] text-[#5C412B] border border-[#E0C8B8]">
                                 Out Basecamp
                               </span>
                             ) : (
-                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800">
+                              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[#EEF4F0] text-[#163D2B] border border-[#BDD3C5]">
                                 Basecamp
                               </span>
                             )}
                           </div>
-                          <span className="font-semibold text-slate-800 block truncate max-w-[170px]">
+                          <span className="font-semibold text-[#181A18] block truncate max-w-[170px]">
                             {booking.courtName || 'Basecamp Volta'}
                           </span>
                         </td>
 
                         {/* Paket & Bayar */}
                         <td className="py-3.5 px-4">
-                          <span className="font-medium text-slate-800 block truncate max-w-[160px]">
+                          <span className="font-medium text-[#181A18] block truncate max-w-[160px]">
                             {booking.packageName || '-'}
                           </span>
                           {booking.paymentStatus === 'paid' && (
-                            <span className="text-[10px] font-bold text-sky-700 bg-sky-50 px-1.5 py-0.2 rounded">
+                            <span className="text-[11px] font-medium text-[#075985] bg-[#F0F7FF] px-1.5 py-0.5 rounded">
                               Lunas {booking.paymentBank ? `• ${booking.paymentBank.toUpperCase()}` : ''}
                             </span>
                           )}
@@ -1181,7 +1189,22 @@ const AllBookingsPage = () => {
 
                         {/* Status */}
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          <StatusChip status={booking.status} />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusChip
+                              status={
+                                booking.status === BOOKING_STATUS.COMPLETED_BY_COACH &&
+                                (booking.rainCondition === 'free_rain' ||
+                                  booking.rainCondition === 'half_rain')
+                                  ? 'reported_rain'
+                                  : booking.status
+                              }
+                            />
+                            {booking.status === BOOKING_STATUS.COMPLETED &&
+                              (booking.rainCondition === 'free_rain' ||
+                                booking.rainCondition === 'half_rain') && (
+                                <StatusChip status={booking.rainCondition} />
+                              )}
+                          </div>
                         </td>
 
                         {/* Aksi */}
@@ -1248,19 +1271,19 @@ const AllBookingsPage = () => {
           </div>
 
           {/* Search Bar */}
-          <div className="flex items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between gap-3 bg-white p-3 rounded-xl border border-[rgba(24,26,24,0.09)] shadow-[0_1px_2px_rgba(24,26,24,0.04)]">
             <input
               type="text"
-              placeholder="Cari nama member, email, atau nama paket..."
+              placeholder="Cari nama member, email, atau nama paket"
               value={memberPackageSearch}
               onChange={(e) => setMemberPackageSearch(e.target.value)}
-              className="w-full text-xs sm:text-sm px-3 py-1.5 focus:outline-none"
+              className="w-full text-xs sm:text-sm px-3 py-1.5 text-[#181A18] placeholder-[#666B66] focus:outline-none"
             />
             {memberPackageSearch && (
               <button
                 type="button"
                 onClick={() => setMemberPackageSearch('')}
-                className="text-xs text-slate-400 hover:text-slate-600 px-2"
+                className="text-xs text-[#666B66] hover:text-[#181A18] px-2 cursor-pointer"
               >
                 Reset
               </button>
@@ -1270,9 +1293,9 @@ const AllBookingsPage = () => {
           {/* List Paket Member */}
           {allMemberPackages.length === 0 ? (
             <Card className="!p-12 text-center">
-              <HiSquare3Stack3D className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-              <h3 className="text-lg font-bold text-slate-900 mb-1">Belum Ada Paket Member</h3>
-              <p className="text-slate-500 text-xs">Belum ada member yang memesan paket latihan dari Rate Card.</p>
+              <HiSquare3Stack3D className="w-12 h-12 text-[#9FA49F] mx-auto mb-3" />
+              <h3 className="text-base font-medium text-[#181A18] mb-1">Belum Ada Paket Member</h3>
+              <p className="text-[#666B66] text-xs">Belum ada member yang memesan paket latihan dari Rate Card.</p>
             </Card>
           ) : (
             <div className="space-y-3">
@@ -1291,7 +1314,6 @@ const AllBookingsPage = () => {
                   const total = pkg.sessionCount || 1;
                   const remaining = pkg.remainingSessions ?? total;
                   const completed = Math.max(0, total - remaining);
-                  // Hanya peringati paket hampir habis jika paket 10 sesi (bukan single visit 1 sesi)
                   const isTenSessionsPackage = total >= 10;
                   const isExpiringSoon = isTenSessionsPackage && remaining <= 2 && remaining > 0;
                   const isFinished = remaining === 0;
@@ -1301,65 +1323,60 @@ const AllBookingsPage = () => {
                     String(pkg.coachName).includes('Dipilih per Sesi');
 
                   return (
-                    <Card key={pkg.id} className="!p-5 hover:shadow-md transition-shadow border-slate-200">
+                    <Card key={pkg.id} className="!p-5 hover:border-[rgba(24,26,24,0.18)] transition-colors">
                       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                        {/* Detail Info */}
                         <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-                          {/* Member */}
                           <div>
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Member</span>
-                            <div className="flex items-center gap-1.5 mt-1 font-bold text-slate-900 text-sm">
-                              <HiUser className="w-4 h-4 text-slate-400 shrink-0" />
+                            <span className="text-xs font-medium text-[#666B66] block">Member</span>
+                            <div className="flex items-center gap-1.5 mt-1 font-medium text-[#181A18] text-sm">
+                              <HiUser className="w-4 h-4 text-[#666B66] shrink-0" />
                               <span className="truncate">{pkg.userName}</span>
                             </div>
-                            <p className="text-xs text-slate-500 mt-0.5 truncate">{pkg.userEmail || pkg.userPhone}</p>
+                            <p className="text-xs text-[#666B66] mt-0.5 truncate">{pkg.userEmail || pkg.userPhone}</p>
                           </div>
 
-                          {/* Paket */}
                           <div>
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Paket Pelatihan</span>
-                            <h5 className="font-bold text-slate-900 mt-1 truncate">{pkg.packageName}</h5>
-                            <span className={`inline-block mt-1 text-[11px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            <span className="text-xs font-medium text-[#666B66] block">Paket pelatihan</span>
+                            <h5 className="font-medium text-[#181A18] mt-1 truncate">{pkg.packageName}</h5>
+                            <span className={`inline-block mt-1 text-xs font-medium px-2 py-0.5 rounded-md ${
                               pkg.packageType === 'out_basecamp'
-                                ? 'bg-purple-100 text-purple-800'
-                                : 'bg-emerald-100 text-emerald-800'
+                                ? 'bg-[#F6EDE7] text-[#5C412B]'
+                                : 'bg-[#EEF4F0] text-[#163D2B]'
                             }`}>
                               {pkg.packageType === 'out_basecamp' ? 'Out Basecamp' : 'Basecamp Volta'}
                             </span>
                           </div>
 
-                          {/* Coach */}
                           <div>
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Pelatih (Coach)</span>
-                            <div className="flex items-center gap-1.5 mt-1 font-bold text-emerald-900">
-                              <HiAcademicCap className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <span className="text-xs font-medium text-[#666B66] block">Pelatih (coach)</span>
+                            <div className="flex items-center gap-1.5 mt-1 font-medium text-[#163D2B]">
+                              <HiAcademicCap className="w-4 h-4 text-[#163D2B] shrink-0" />
                               <span className="truncate">
-                                {isPerSessionCoach ? 'Dipilih per Sesi Latihan' : pkg.coachName}
+                                {isPerSessionCoach ? 'Dipilih per sesi latihan' : pkg.coachName}
                               </span>
                             </div>
-                            <p className="text-xs text-slate-400 mt-0.5">
+                            <p className="text-xs font-mono tabular-nums text-[#666B66] mt-0.5">
                               {formatCurrency(pkg.paidAmount || pkg.packagePrice || 0)}
                             </p>
                           </div>
 
-                          {/* Status Sesi & Kuota */}
                           <div>
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Sisa Kuota Sesi</span>
-                            <p className="text-xs font-semibold text-slate-700 mt-1">
-                              <strong className="text-slate-900 font-bold text-sm">{remaining}</strong> dari {total} Sesi
+                            <span className="text-xs font-medium text-[#666B66] block">Sisa kuota sesi</span>
+                            <p className="text-xs font-mono tabular-nums text-[#525652] mt-1">
+                              <strong className="text-[#181A18] font-semibold text-sm">{remaining}</strong> dari {total} sesi
                             </p>
-                            <p className="text-xs text-slate-400 mt-0.5">
-                              {completed} Sesi Selesai Dijalani
+                            <p className="text-xs text-[#666B66] mt-0.5 tabular-nums">
+                              {completed} sesi selesai dijalani
                             </p>
 
-                            {/* Badge Peringatan: Hanya untuk paket 10 sesi yang sisa <= 2 */}
                             {isExpiringSoon && (
-                              <span className="inline-flex items-center gap-1 mt-1 text-xs font-bold uppercase text-amber-900 bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
-                                ⚠️ Paket Hampir Habis
+                              <span className="inline-flex items-center gap-1 mt-1 text-xs font-medium text-[#92400E] bg-[#FFFBEB] px-2 py-0.5 rounded-md border border-[#E5CFA0]">
+                                <HiExclamationTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <span>Paket hampir habis</span>
                               </span>
                             )}
                             {total === 1 && !isFinished && (
-                              <span className="inline-block mt-1 text-[11px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                              <span className="inline-block mt-1 text-xs font-medium text-[#525652] bg-[#F0EEE8] px-2 py-0.5 rounded-md border border-[rgba(24,26,24,0.09)]">
                                 1 Sesi (Single Visit)
                               </span>
                             )}

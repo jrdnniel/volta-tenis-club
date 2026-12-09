@@ -5,21 +5,17 @@ import { BOOKING_STATUS } from '../../utils/constants';
 import { formatDate } from '../../utils/formatters';
 import Spinner from '../../components/common/Spinner';
 import Card from '../../components/common/Card';
-import Badge from '../../components/common/Badge';
 import Button from '../../components/common/Button';
 import Modal from '../../components/common/Modal';
 import {
   HiCalendarDays,
   HiClock,
-  HiUser,
   HiMapPin,
   HiCheckCircle,
-  HiChatBubbleLeftRight,
   HiCheck,
-  
-  HiPhone,
   HiDocumentCheck,
   HiCloud,
+  HiUserGroup,
 } from 'react-icons/hi2';
 
 const RAIN_REPORT_OPTIONS = {
@@ -27,13 +23,13 @@ const RAIN_REPORT_OPTIONS = {
     value: 'full',
     completeTitle: 'Selesai Penuh / Hujan > 30–60 Menit (Paket Hangus)',
     rainTitle: 'Hujan > 30–60 Menit (Paket Hangus)',
-    desc: 'Latihan berjalan tuntas, indoor, atau hujan turun di atas 30–60 menit. Setelah verifikasi Admin, kuota paket per hari otomatis hangus / terpakai penuh.',
+    desc: 'Latihan berjalan tuntas, indoor, atau hujan turun di atas 30–60 menit. Setelah verifikasi Admin, kuota paket per hari terpakai penuh.',
   },
   half_rain: {
     value: 'half_rain',
     completeTitle: 'Hujan 15–30 Menit (Bayar 1/2 Harga Paket via Admin)',
     rainTitle: 'Hujan 15–30 Menit (Bayar 1/2 Harga Paket via Admin)',
-    desc: 'Hujan turun antara menit ke-15 sampai 30. Member membayar setengah (1/2) iuran harga paket per hari via Admin, dan kuota sesi dikembalikan utuh setelah verifikasi Admin.',
+    desc: 'Hujan turun antara menit ke-15 sampai 30. Member membayar setengah (1/2) harga paket per hari via Admin, dan kuota sesi dikembalikan utuh setelah verifikasi Admin.',
   },
   free_rain: {
     value: 'free_rain',
@@ -47,10 +43,10 @@ export default function CoachSessionsPage() {
   const { userProfile } = useAuth();
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState('all'); // all, active, reported, completed
+  const [filter, setFilter] = useState('all');
   const [selectedSession, setSelectedSession] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [reportMode, setReportMode] = useState('complete'); // 'complete' | 'rain'
+  const [reportMode, setReportMode] = useState('complete');
   const [coachNotes, setCoachNotes] = useState('');
   const [rainCondition, setRainCondition] = useState('full');
   const [submitting, setSubmitting] = useState(false);
@@ -106,12 +102,12 @@ export default function CoachSessionsPage() {
 
       const msgByCondition =
         rainCondition === 'free_rain'
-          ? `Laporan Rain Rules (< 15 menit - Free Reschedule) untuk ${selectedSession.userName || 'Member'} berhasil dikirim ke Admin untuk verifikasi.`
+          ? `Laporan Rain Rules (< 15 menit - Free Reschedule) untuk ${selectedSession.userName || 'Member'} telah dikirim ke Admin.`
           : rainCondition === 'half_rain'
-            ? `Laporan Rain Rules (15–30 menit - Bayar 1/2 Harga via Admin) untuk ${selectedSession.userName || 'Member'} berhasil dikirim ke Admin untuk verifikasi.`
-            : reportMode === 'rain'
-              ? `Laporan Rain Rules (> 30–60 menit - Paket Hangus) untuk ${selectedSession.userName || 'Member'} berhasil dikirim ke Admin untuk verifikasi.`
-              : `Sesi bersama ${selectedSession.userName || 'Member'} berhasil dilaporkan selesai! Admin telah diberitahu bahwa Anda telah siap melatih kembali.`;
+          ? `Laporan Rain Rules (15–30 menit - Bayar 1/2 Harga via Admin) untuk ${selectedSession.userName || 'Member'} telah dikirim ke Admin.`
+          : reportMode === 'rain'
+          ? `Laporan Rain Rules (> 30–60 menit - Paket Hangus) untuk ${selectedSession.userName || 'Member'} telah dikirim ke Admin.`
+          : `Sesi bersama ${selectedSession.userName || 'Member'} telah dilaporkan selesai. Admin diberitahu bahwa Anda siap melatih sesi berikutnya.`;
 
       setSuccessMsg(msgByCondition);
       setModalOpen(false);
@@ -125,7 +121,6 @@ export default function CoachSessionsPage() {
     }
   };
 
-  // Filter sessions
   const filteredSessions = sessions.filter((s) => {
     if (filter === 'active') return s.status === BOOKING_STATUS.CONFIRMED;
     if (filter === 'reported') return s.status === BOOKING_STATUS.COMPLETED_BY_COACH;
@@ -133,7 +128,6 @@ export default function CoachSessionsPage() {
     return true;
   });
 
-  // Stats calculation
   const activeCount = sessions.filter((s) => s.status === BOOKING_STATUS.CONFIRMED).length;
   const reportedCount = sessions.filter(
     (s) => s.status === BOOKING_STATUS.COMPLETED_BY_COACH
@@ -151,64 +145,201 @@ export default function CoachSessionsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+      <div className="pb-4 border-b border-[rgba(24,26,24,0.09)]">
+        <h1 className="font-serif text-3xl font-normal text-[#181A18] tracking-tight">
           Sesi Mengajar Saya
         </h1>
-        <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
-          Pantau sesi latihan murid, lokasi lapangan dari admin, dan laporkan sesi yang telah selesai.
+        <p className="text-sm text-[#525652] mt-1 max-w-2xl leading-relaxed">
+          Pantau sesi latihan murid, lokasi lapangan dari admin, dan kirim laporan selesai atau kondisi hujan outdoor.
         </p>
       </div>
 
-      {/* Alert Notifikasi Sukses */}
       {successMsg && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium flex items-center gap-3 animate-in fade-in">
-          <HiCheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+        <div className="p-4 rounded-xl bg-[#EEF4F0] border border-[#BDD3C5] text-[#163D2B] text-xs sm:text-sm font-medium flex items-center gap-3">
+          <HiCheckCircle className="w-5 h-5 shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm font-medium">
+        <div className="p-4 rounded-xl bg-[#FCEEEE] border border-[#E7BDBD] text-[#8E2A2A] text-xs sm:text-sm font-medium">
           {errorMsg}
         </div>
       )}
 
       {/* Ringkasan Statistik */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        <div className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs">
-          <span className="text-xs font-semibold text-slate-400">Total Sesi</span>
-          <p className="text-2xl font-bold text-slate-900 mt-1">{sessions.length}</p>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs">
-          <span className="text-xs font-semibold text-emerald-700">Perlu Dilatih (Aktif)</span>
-          <p className="text-2xl font-bold text-emerald-800 mt-1">{activeCount}</p>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs">
-          <span className="text-xs font-semibold text-amber-600">Menunggu Verifikasi Admin</span>
-          <p className="text-2xl font-bold text-amber-700 mt-1">{reportedCount}</p>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs">
-          <span className="text-xs font-semibold text-blue-600">Selesai & Terverifikasi</span>
-          <p className="text-2xl font-bold text-blue-700 mt-1">{completedCount}</p>
-        </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <Card>
+          <span className="text-xs font-medium text-[#525652]">Total sesi</span>
+          <p className="text-2xl sm:text-[30px] font-mono tabular-nums font-medium text-[#181A18] mt-2">
+            {sessions.length}
+          </p>
+        </Card>
+        <Card>
+          <span className="text-xs font-medium text-[#163D2B]">Perlu dilatih (aktif)</span>
+          <p className="text-2xl sm:text-[30px] font-mono tabular-nums font-medium text-[#163D2B] mt-2">
+            {activeCount}
+          </p>
+        </Card>
+        <Card>
+          <span className="text-xs font-medium text-[#7C5314]">Menunggu verifikasi</span>
+          <p className="text-2xl sm:text-[30px] font-mono tabular-nums font-medium text-[#7C5314] mt-2">
+            {reportedCount}
+          </p>
+        </Card>
+        <Card>
+          <span className="text-xs font-medium text-[#234A6E]">Selesai &amp; terverifikasi</span>
+          <p className="text-2xl sm:text-[30px] font-mono tabular-nums font-medium text-[#234A6E] mt-2">
+            {completedCount}
+          </p>
+        </Card>
       </div>
+
+      {/* Daftar Peserta Latihan In Basecamp (Dikelompokkan per Jadwal & Lapangan) */}
+      {(() => {
+        const isInBasecamp = (b) =>
+          b.courtType !== 'out_basecamp' &&
+          b.courtType !== 'member_court' &&
+          b.courtId !== 'out_basecamp' &&
+          b.status !== BOOKING_STATUS.CANCELLED;
+
+        const groupedMap = new Map();
+        sessions.filter(isInBasecamp).forEach((s) => {
+          const court = s.courtName || 'Basecamp Volta';
+          const key = `${s.date || ''}|${s.startTime || ''}|${s.endTime || ''}|${court}`;
+          if (!groupedMap.has(key)) {
+            groupedMap.set(key, {
+              key,
+              date: s.date,
+              startTime: s.startTime,
+              endTime: s.endTime,
+              courtName: court,
+              participants: [],
+            });
+          }
+          groupedMap.get(key).participants.push(s);
+        });
+        const inBasecampGroups = Array.from(groupedMap.values());
+
+        return (
+          <Card>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3.5 border-b border-[rgba(24,26,24,0.08)] mb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-[#EEF4F0] text-[#163D2B] flex items-center justify-center shrink-0">
+                  <HiUserGroup className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-[#181A18]">
+                    Daftar Peserta Latihan In Basecamp
+                  </h2>
+                  <p className="text-xs text-[#666B66]">
+                    Daftar lengkap peserta, jenis paket/kelas, dan waktu latihan untuk sesi In Basecamp yang ditugaskan
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-md text-xs font-medium tabular-nums bg-[#EEF4F0] text-[#163D2B] self-start sm:self-auto">
+                {inBasecampGroups.length} jadwal · {inBasecampGroups.reduce((acc, g) => acc + g.participants.length, 0)} peserta
+              </span>
+            </div>
+
+            {inBasecampGroups.length === 0 ? (
+              <p className="text-xs text-[#666B66] py-3">
+                Belum ada peserta terdaftar untuk sesi In Basecamp yang ditugaskan.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {inBasecampGroups.map((grp) => (
+                  <div
+                    key={grp.key}
+                    className="rounded-xl border border-[rgba(24,26,24,0.09)] bg-[#F7F6F2] p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-[rgba(24,26,24,0.09)] text-xs font-medium text-[#163D2B] tabular-nums">
+                          <HiCalendarDays className="w-3.5 h-3.5" />
+                          {formatDate(grp.date)}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-[rgba(24,26,24,0.09)] text-xs font-medium text-[#181A18] tabular-nums">
+                          <HiClock className="w-3.5 h-3.5 text-[#163D2B]" />
+                          {grp.startTime} - {grp.endTime} WIB
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EEF4F0] text-xs font-medium text-[#163D2B]">
+                          <HiMapPin className="w-3.5 h-3.5" />
+                          {grp.courtName}
+                        </span>
+                      </div>
+                      <span className="text-xs font-semibold text-[#181A18] tabular-nums">
+                        {grp.participants.length} Peserta
+                      </span>
+                    </div>
+
+                    <div className="divide-y divide-[rgba(24,26,24,0.08)] bg-white rounded-lg border border-[rgba(24,26,24,0.08)]">
+                      {grp.participants.map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-5 h-5 rounded-full bg-[#EEF4F0] text-[#163D2B] font-semibold flex items-center justify-center shrink-0 tabular-nums">
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#181A18] truncate">
+                                {p.userName || 'Member Volta'}
+                              </p>
+                              <p className="text-[11px] text-[#666B66] truncate">
+                                {p.userPhone || p.userEmail || '-'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                            <span className="px-2 py-0.5 rounded bg-[#F0EEE8] text-[#181A18] font-medium">
+                              {p.packageName || 'Sesi Pelatihan'}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded font-medium ${
+                                p.status === BOOKING_STATUS.COMPLETED
+                                  ? 'bg-[#EDF3F8] text-[#234A6E]'
+                                  : p.status === BOOKING_STATUS.COMPLETED_BY_COACH
+                                  ? 'bg-[#FDF8EB] text-[#7C5314]'
+                                  : 'bg-[#EEF4F0] text-[#163D2B]'
+                              }`}
+                            >
+                              {p.status === BOOKING_STATUS.COMPLETED
+                                ? 'Selesai'
+                                : p.status === BOOKING_STATUS.COMPLETED_BY_COACH
+                                ? 'Menunggu Admin'
+                                : 'Terjadwal'}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        );
+      })()}
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap gap-2">
         {[
           { key: 'all', label: `Semua (${sessions.length})` },
-          { key: 'active', label: `Aktif / Jadwal (${activeCount})` },
+          { key: 'active', label: `Aktif (${activeCount})` },
           { key: 'reported', label: `Menunggu Konfirmasi (${reportedCount})` },
           { key: 'completed', label: `Selesai (${completedCount})` },
         ].map((tab) => (
           <button
             key={tab.key}
+            type="button"
             onClick={() => setFilter(tab.key)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
               filter === tab.key
-                ? 'bg-[#163D2B] text-white shadow-xs'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                ? 'bg-[#163D2B] text-white border-[#163D2B]'
+                : 'bg-white border-[rgba(24,26,24,0.12)] text-[#525652] hover:bg-[#F7F6F2]'
             }`}
           >
             {tab.label}
@@ -219,11 +350,11 @@ export default function CoachSessionsPage() {
       {/* Daftar Kartu Sesi */}
       {filteredSessions.length === 0 ? (
         <Card className="text-center py-12">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center mx-auto mb-3">
+          <div className="w-12 h-12 rounded-xl bg-[#EEF4F0] text-[#163D2B] flex items-center justify-center mx-auto mb-3">
             <HiCalendarDays className="w-6 h-6" />
           </div>
-          <h3 className="text-base font-bold text-slate-900">Belum Ada Sesi Pelatihan</h3>
-          <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+          <h3 className="text-base font-medium text-[#181A18]">Belum ada sesi pelatihan</h3>
+          <p className="text-xs text-[#666B66] mt-1 max-w-sm mx-auto">
             Sesi latihan yang dipesan oleh member akan otomatis muncul di halaman ini setelah jadwal dibuat.
           </p>
         </Card>
@@ -238,145 +369,155 @@ export default function CoachSessionsPage() {
             return (
               <div
                 key={s.id}
-                className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
+                className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex flex-col justify-between"
               >
                 <div>
                   {/* Status Badge & Tanggal */}
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
-                      <HiCalendarDays className="w-4 h-4 text-emerald-700" />
+                    <span className="text-xs font-mono tabular-nums font-medium text-[#525652] flex items-center gap-1.5">
+                      <HiCalendarDays className="w-4 h-4 text-[#163D2B]" />
                       {formatDate(s.date)}
                     </span>
 
                     {isConfirmed && (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                      <span className="px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#EEF4F0] text-[#163D2B]">
                         Aktif / Terjadwal
                       </span>
                     )}
                     {isReported && (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900">
+                      <span className="px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#FDF8EB] text-[#7C5314]">
                         Menunggu Konfirmasi Admin
                       </span>
                     )}
                     {isCompleted && (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 flex items-center gap-1">
+                      <span className="px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#EDF3F8] text-[#234A6E] flex items-center gap-1">
                         <HiCheck className="w-3 h-3" />
                         Selesai Terverifikasi
                       </span>
                     )}
                     {isCancelled && (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700">
+                      <span className="px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#FCEEEE] text-[#8E2A2A]">
                         Dibatalkan
                       </span>
                     )}
                   </div>
 
                   {/* Murid / Member */}
-                  <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl mb-3 border border-slate-100">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-800 text-white flex items-center justify-center font-bold text-sm shrink-0">
+                  <div className="flex items-center gap-3 p-3 bg-[#F7F6F2] rounded-lg mb-3 border border-[rgba(24,26,24,0.06)]">
+                    <div className="w-9 h-9 rounded-lg bg-[#163D2B] text-white flex items-center justify-center font-medium text-sm shrink-0">
                       {s.userName ? s.userName[0].toUpperCase() : 'M'}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs text-slate-400 font-medium">Murid / Anggota:</p>
-                      <p className="text-sm font-bold text-slate-900 truncate">
+                      <p className="text-xs text-[#666B66]">Murid / anggota</p>
+                      <p className="text-sm font-medium text-[#181A18] truncate">
                         {s.userName || 'Member Volta'}
                       </p>
-                      <p className="text-xs text-slate-500 font-mono truncate">
+                      <p className="text-xs text-[#666B66] font-mono tabular-nums truncate">
                         {s.userEmail || s.userPhone || '-'}
                       </p>
                     </div>
                   </div>
 
                   {/* Jam & Lapangan Info */}
-                  <div className="grid grid-cols-2 gap-2 text-xs mb-3">
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <span className="text-xs text-slate-400 font-medium block">Jam Sesi:</span>
-                      <span className="font-bold text-slate-900 flex items-center gap-1 mt-0.5">
-                        <HiClock className="w-3.5 h-3.5 text-emerald-700" />
+                  <div className="grid grid-cols-2 gap-2.5 text-xs mb-3">
+                    <div className="p-2.5 rounded-lg bg-[#F7F6F2] border border-[rgba(24,26,24,0.06)]">
+                      <span className="text-xs text-[#666B66] block">Jam sesi</span>
+                      <span className="font-mono tabular-nums font-medium text-[#181A18] flex items-center gap-1 mt-0.5">
+                        <HiClock className="w-3.5 h-3.5 text-[#163D2B]" />
                         {s.startTime} - {s.endTime}
                       </span>
                     </div>
 
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <span className="text-xs text-slate-400 font-medium block">Lapangan:</span>
-                      <span className="font-bold text-slate-900 flex items-center gap-1 mt-0.5 truncate">
-                        <HiMapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                        <span className="truncate">{s.courtName || 'Menunggu Penugasan'}</span>
+                    <div className="p-2.5 rounded-lg bg-[#F7F6F2] border border-[rgba(24,26,24,0.06)]">
+                      <span className="text-xs text-[#666B66] block">Lapangan</span>
+                      <span className="font-medium text-[#181A18] flex items-center gap-1 mt-0.5 truncate">
+                        <HiMapPin className="w-3.5 h-3.5 text-[#163D2B] shrink-0" />
+                        <span className="truncate">{s.courtName || 'Menunggu penugasan'}</span>
                       </span>
                     </div>
                   </div>
 
-                  {/* Catatan Member */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F7F6F2] border border-[rgba(24,26,24,0.06)] text-xs mb-3">
+                    <span className="text-[#666B66]">
+                      Paket / Kelas: <strong className="font-medium text-[#181A18]">{s.packageName || 'Sesi Pelatihan'}</strong>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                        s.courtType === 'out_basecamp' || s.courtType === 'member_court' || s.courtId === 'out_basecamp'
+                          ? 'bg-[#F6EDE7] text-[#5C412B]'
+                          : 'bg-[#EEF4F0] text-[#163D2B]'
+                      }`}
+                    >
+                      {s.courtType === 'out_basecamp' || s.courtType === 'member_court' || s.courtId === 'out_basecamp'
+                        ? 'Out Basecamp'
+                        : 'In Basecamp'}
+                    </span>
+                  </div>
+
                   {s.notes && (
-                    <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/60 text-xs text-amber-900 mb-3">
-                      <span className="font-bold block text-xs uppercase text-amber-700">
-                        Catatan Murid:
-                      </span>
-                      {s.notes}
+                    <div className="p-2.5 rounded-lg bg-[#FDF8EB] border border-[#E5CFA0] text-xs text-[#7C5314] mb-3">
+                      <span className="font-medium block mb-0.5">Catatan murid:</span>
+                      <span className="text-[#181A18]">{s.notes}</span>
                     </div>
                   )}
 
-                  {/* Catatan Pelatih yang dilaporkan */}
                   {s.coachNotes && (
-                    <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-900 mb-3">
-                      <span className="font-bold block text-xs uppercase text-emerald-700">
-                        Evaluasi / Catatan Anda:
-                      </span>
-                      {s.coachNotes}
+                    <div className="p-2.5 rounded-lg bg-[#EEF4F0] border border-[#BDD3C5] text-xs text-[#163D2B] mb-3">
+                      <span className="font-medium block mb-0.5">Evaluasi / catatan Anda:</span>
+                      <span className="text-[#181A18]">{s.coachNotes}</span>
                     </div>
                   )}
 
-                  {/* Label Kondisi Hujan yang Dilaporkan */}
                   {(isReported || isCompleted) && (s.rainCondition === 'free_rain' || s.rainCondition === 'half_rain') && (
-                    <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 mb-3 flex items-center gap-2">
-                      <HiCloud className="w-4 h-4 text-sky-600 shrink-0" />
-                      <span className="font-semibold">
+                    <div className="p-2.5 rounded-lg bg-[#EDF3F8] border border-[#C5D8EA] text-xs text-[#234A6E] mb-3 flex items-center gap-2">
+                      <HiCloud className="w-4 h-4 shrink-0" />
+                      <span className="font-medium">
                         {s.rainCondition === 'free_rain'
-                          ? 'Rain Rules Dilaporkan: Hujan < 15 Menit (Free Reschedule)'
-                          : 'Rain Rules Dilaporkan: Hujan 15–30 Menit (Bayar 1/2 via Admin)'}
+                          ? 'Rain Rules dilaporkan: Hujan < 15 menit (Free Reschedule)'
+                          : 'Rain Rules dilaporkan: Hujan 15–30 menit (Bayar 1/2 via Admin)'}
                       </span>
                     </div>
                   )}
                 </div>
 
                 {/* Tombol Aksi Pelapor */}
-                <div className="pt-3 border-t border-slate-100">
+                <div className="pt-3 border-t border-[rgba(24,26,24,0.08)]">
                   {isConfirmed && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => handleOpenReportModal(s, 'complete')}
-                        className="w-full py-2.5 px-3 bg-[#163D2B] hover:bg-[#112F21] active:scale-[0.98] text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5"
+                        className="w-full h-9 px-3 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5"
                       >
-                        <HiCheckCircle className="w-4 h-4 text-emerald-300 shrink-0" />
+                        <HiCheckCircle className="w-4 h-4 shrink-0" />
                         <span>Laporkan Selesai Melatih</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleOpenReportModal(s, 'rain')}
-                        className="w-full py-2.5 px-3 bg-sky-50 hover:bg-sky-100 active:scale-[0.98] text-sky-900 border border-sky-300 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5"
+                        className="w-full h-9 px-3 bg-[#EDF3F8] hover:bg-[#DFECF6] text-[#234A6E] border border-[#C5D8EA] rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5"
                       >
-                        <HiCloud className="w-4 h-4 text-sky-600 shrink-0" />
+                        <HiCloud className="w-4 h-4 shrink-0" />
                         <span>Laporkan Rain Rules</span>
                       </button>
                     </div>
                   )}
 
                   {isReported && (
-                    <div className="text-center py-1 bg-amber-50 rounded-xl border border-amber-200/80">
-                      <p className="text-xs font-bold text-amber-800">
-                        ✓ Laporan Selesai Terkirim
+                    <div className="text-center py-2 px-3 bg-[#FDF8EB] rounded-lg border border-[#E5CFA0]">
+                      <p className="text-xs font-medium text-[#7C5314]">
+                        Laporan selesai terkirim
                       </p>
-                      <p className="text-xs text-amber-600 mt-0.5">
+                      <p className="text-xs text-[#525652] mt-0.5">
                         Admin telah dinotifikasi. Anda siap menerima jadwal berikutnya.
                       </p>
                     </div>
                   )}
 
                   {isCompleted && (
-                    <div className="text-center py-1 bg-blue-50 rounded-xl border border-blue-100">
-                      <p className="text-xs font-bold text-blue-800">
-                        ✓ Terverifikasi Selesai oleh Admin
+                    <div className="text-center py-2 px-3 bg-[#EDF3F8] rounded-lg border border-[#C5D8EA]">
+                      <p className="text-xs font-medium text-[#234A6E]">
+                        Terverifikasi selesai oleh Admin
                       </p>
                     </div>
                   )}
@@ -396,41 +537,40 @@ export default function CoachSessionsPage() {
         {selectedSession && (
           <form onSubmit={handleReportSubmit} className="space-y-4">
             <div
-              className={`p-3.5 rounded-xl border ${
+              className={`p-3.5 rounded-lg border ${
                 reportMode === 'rain'
-                  ? 'bg-sky-50/80 border-sky-200'
-                  : 'bg-emerald-50/70 border-emerald-200'
+                  ? 'bg-[#EDF3F8] border-[#C5D8EA]'
+                  : 'bg-[#EEF4F0] border-[#BDD3C5]'
               }`}
             >
               <p
-                className={`text-xs font-bold mb-1 ${
-                  reportMode === 'rain' ? 'text-sky-900' : 'text-emerald-900'
+                className={`text-xs font-medium mb-1 ${
+                  reportMode === 'rain' ? 'text-[#234A6E]' : 'text-[#163D2B]'
                 }`}
               >
                 {reportMode === 'rain'
-                  ? 'Laporkan Kondisi Hujan (Rain Rules Outdoor) untuk Verifikasi Admin'
-                  : 'Konfirmasi Penyelesaian Sesi Latihan'}
+                  ? 'Laporkan kondisi hujan (Rain Rules Outdoor) untuk verifikasi Admin'
+                  : 'Konfirmasi penyelesaian sesi latihan'}
               </p>
-              <p className="text-xs text-slate-600">
-                Murid: <strong className="text-slate-900">{selectedSession.userName}</strong>
+              <p className="text-xs text-[#525652]">
+                Murid: <strong className="text-[#181A18]">{selectedSession.userName}</strong>
               </p>
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-[#525652]">
                 Waktu:{' '}
-                <strong className="text-slate-900">
-                  {formatDate(selectedSession.date)} ({selectedSession.startTime} -{' '}
-                  {selectedSession.endTime})
+                <strong className="font-mono tabular-nums text-[#181A18]">
+                  {formatDate(selectedSession.date)} ({selectedSession.startTime} - {selectedSession.endTime})
                 </strong>
               </p>
-              <p className="text-xs text-slate-600">
-                Lapangan: <strong className="text-slate-900">{selectedSession.courtName}</strong>
+              <p className="text-xs text-[#525652]">
+                Lapangan: <strong className="text-[#181A18]">{selectedSession.courtName}</strong>
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              <label className="block text-xs font-medium text-[#181A18] mb-1.5">
                 {reportMode === 'rain'
-                  ? 'Pilih Durasi Hujan / Ketentuan Rain Rules'
-                  : 'Kondisi Pelaksanaan / Kebijakan Hujan Outdoor'}
+                  ? 'Pilih durasi hujan / ketentuan Rain Rules'
+                  : 'Kondisi pelaksanaan / kebijakan hujan outdoor'}
               </label>
               <div className="space-y-2">
                 {(reportMode === 'rain'
@@ -442,12 +582,12 @@ export default function CoachSessionsPage() {
                   return (
                     <label
                       key={opt.value}
-                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                      className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
                         rainCondition === opt.value
                           ? reportMode === 'rain'
-                            ? 'bg-sky-50 border-sky-600 text-sky-950'
-                            : 'bg-emerald-50 border-emerald-700 text-emerald-950'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                            ? 'bg-[#EDF3F8] border-[#234A6E] text-[#181A18]'
+                            : 'bg-[#EEF4F0] border-[#163D2B] text-[#181A18]'
+                          : 'bg-white border-[rgba(24,26,24,0.12)] text-[#525652] hover:bg-[#F7F6F2]'
                       }`}
                     >
                       <input
@@ -456,11 +596,11 @@ export default function CoachSessionsPage() {
                         value={opt.value}
                         checked={rainCondition === opt.value}
                         onChange={(e) => setRainCondition(e.target.value)}
-                        className="mt-0.5 text-emerald-800"
+                        className="mt-0.5 text-[#163D2B]"
                       />
                       <div className="text-xs">
-                        <p className="font-bold">{optionTitle}</p>
-                        <p className="text-slate-500 mt-0.5">{opt.desc}</p>
+                        <p className="font-medium text-[#181A18]">{optionTitle}</p>
+                        <p className="text-[#666B66] mt-0.5">{opt.desc}</p>
                       </div>
                     </label>
                   );
@@ -469,10 +609,10 @@ export default function CoachSessionsPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-[#181A18] mb-1">
                 {reportMode === 'rain'
-                  ? 'Keterangan Waktu Hujan / Catatan Lapangan (Opsional)'
-                  : 'Catatan / Evaluasi Latihan (Opsional)'}
+                  ? 'Keterangan waktu hujan / catatan lapangan (opsional)'
+                  : 'Catatan / evaluasi latihan (opsional)'}
               </label>
               <textarea
                 rows={3}
@@ -481,34 +621,32 @@ export default function CoachSessionsPage() {
                 placeholder={
                   reportMode === 'rain'
                     ? 'Contoh: Hujan deras turun di menit ke-12, lapangan tergenang sehingga sesi dihentikan.'
-                    : 'Contoh: Fokus latihan forehand topspin dan servis silang. Murid menunjukkan perkembangan konsistensi reli.'
+                    : 'Contoh: Fokus latihan forehand topspin dan servis silang. Murid menunjukkan konsistensi reli.'
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700"
+                className="w-full p-3 rounded-lg border border-[rgba(24,26,24,0.16)] text-xs text-[#181A18] placeholder-[#8A908A] focus:outline-none focus:border-[#163D2B] focus:ring-1 focus:ring-[#163D2B] resize-y"
               />
             </div>
 
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600 flex items-start gap-2">
-              <HiDocumentCheck className="w-4 h-4 text-emerald-800 shrink-0 mt-0.5" />
+            <div className="p-3 bg-[#F7F6F2] rounded-lg border border-[rgba(24,26,24,0.08)] text-xs text-[#525652] flex items-start gap-2">
+              <HiDocumentCheck className="w-4 h-4 text-[#163D2B] shrink-0 mt-0.5" />
               <span>
                 {reportMode === 'rain' ? (
                   <>
-                    Laporan kondisi hujan akan langsung dikirim ke web Admin untuk{' '}
-                    <strong>verifikasi manual Admin</strong> sesuai ketentuan Rain Rules.
+                    Laporan kondisi hujan dikirim ke Admin untuk <strong>verifikasi manual</strong> sesuai ketentuan Rain Rules.
                   </>
                 ) : (
                   <>
-                    Dengan menekan tombol di bawah, notifikasi seketika akan dikirimkan ke web/aplikasi
-                    Admin bahwa sesi ini telah selesai dan Anda <strong>telah siap melatih sesi berikutnya</strong>.
+                    Notifikasi akan dikirim ke Admin bahwa sesi selesai dan Anda <strong>siap melatih sesi berikutnya</strong>.
                   </>
                 )}
               </span>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[rgba(24,26,24,0.08)]">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+                className="h-9 px-4 rounded-lg border border-[rgba(24,26,24,0.16)] text-xs font-medium text-[#525652] hover:bg-[#F7F6F2] transition-colors"
               >
                 Batal
               </button>
@@ -516,7 +654,7 @@ export default function CoachSessionsPage() {
                 type="submit"
                 variant="primary"
                 loading={submitting}
-                className={reportMode === 'rain' ? 'bg-sky-700 hover:bg-sky-800' : 'bg-[#163D2B] hover:bg-[#112F21]'}
+                className={reportMode === 'rain' ? '!bg-[#234A6E] hover:!bg-[#1B3A57]' : ''}
               >
                 {reportMode === 'rain' ? 'Kirim Rain Rules ke Admin' : 'Kirim Laporan ke Admin'}
               </Button>
@@ -527,4 +665,3 @@ export default function CoachSessionsPage() {
     </div>
   );
 }
-

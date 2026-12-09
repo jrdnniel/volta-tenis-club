@@ -4,6 +4,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { apiRequest } from '../../config/api';
 import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
+import Spinner from '../../components/common/Spinner';
+import BrandMark from '../../components/common/BrandMark';
 import {
   HiUser,
   HiEnvelope,
@@ -58,7 +60,6 @@ const AdminSetupPage = () => {
     e.preventDefault();
     setError('');
 
-    // Validasi
     if (!formData.displayName || !formData.email || !formData.password) {
       return setError('Nama, Email, dan Password wajib diisi.');
     }
@@ -77,7 +78,7 @@ const AdminSetupPage = () => {
       const status = await apiRequest('/api/auth/admin-setup-status');
       if (status?.hasAdmin) {
         setAlreadyInitialized(true);
-        setError('Admin sudah ada! Halaman ini hanya untuk setup pertama kali.');
+        setError('Admin sudah terdaftar. Halaman ini hanya untuk setup pertama kali.');
         setLoading(false);
         return;
       }
@@ -93,7 +94,6 @@ const AdminSetupPage = () => {
 
       setSuccess(true);
 
-      // Redirect ke dashboard setelah 2 detik
       setTimeout(() => {
         navigate('/dashboard', { replace: true });
       }, 2000);
@@ -107,33 +107,35 @@ const AdminSetupPage = () => {
 
   if (checkingStatus) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="w-8 h-8 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F6F2]">
+        <Spinner />
       </div>
     );
   }
 
   if (alreadyInitialized) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4 shadow-sm">
-          <div className="w-16 h-16 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-center mx-auto">
-            <HiShieldCheck className="w-8 h-8 text-emerald-700" />
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F6F2] p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-[rgba(24,26,24,0.09)] p-8 text-center space-y-4">
+          <div className="w-12 h-12 bg-[#EEF4F0] border border-[#BDD3C5] rounded-xl flex items-center justify-center mx-auto">
+            <HiShieldCheck className="w-6 h-6 text-[#163D2B]" />
           </div>
-          <h1 className="text-xl font-bold text-slate-900">Portal Setup Awal Terkunci</h1>
-          <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-            Administrator utama sistem sudah terdaftar. Penambahan Admin atau Pelatih baru hanya dapat dilakukan secara privat melalui Tautan Undangan Resmi dari Super Admin.
+          <h1 className="font-serif text-2xl font-normal text-[#181A18]">
+            Portal Setup Awal Terkunci
+          </h1>
+          <p className="text-sm text-[#525652] leading-relaxed">
+            Administrator utama sistem sudah terdaftar. Penambahan Admin atau Pelatih baru hanya dapat dilakukan melalui tautan undangan resmi.
           </p>
           <div className="pt-2 flex flex-col gap-2">
             <Link
               to="/login"
-              className="w-full py-2.5 px-4 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-sm font-semibold transition-colors"
+              className="w-full h-10 inline-flex items-center justify-center px-4 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-sm font-medium transition-colors"
             >
               Masuk ke Portal Login
             </Link>
             <Link
               to="/"
-              className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors"
+              className="w-full h-10 inline-flex items-center justify-center px-4 bg-[#F4F2EC] hover:bg-[#EAE7DE] text-[#181A18] rounded-lg text-xs font-medium transition-colors"
             >
               Kembali ke Beranda
             </Link>
@@ -145,85 +147,76 @@ const AdminSetupPage = () => {
 
   if (success) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
-        <div className="max-w-md w-full text-center space-y-5">
-          <div className="w-20 h-20 bg-court-100 rounded-full flex items-center justify-center mx-auto">
-            <HiShieldCheck className="w-10 h-10 text-court-600" />
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F6F2] p-6">
+        <div className="max-w-md w-full text-center space-y-4 bg-white rounded-2xl border border-[rgba(24,26,24,0.09)] p-8">
+          <div className="w-14 h-14 bg-[#EEF4F0] border border-[#BDD3C5] rounded-xl flex items-center justify-center mx-auto">
+            <HiShieldCheck className="w-7 h-7 text-[#163D2B]" />
           </div>
-          <h1 className="text-3xl font-bold text-slate-900">Admin Berhasil Dibuat!</h1>
-          <p className="text-slate-500">
-            Akun admin untuk <strong>{formData.displayName}</strong> telah berhasil dibuat.
-            Anda akan diarahkan ke Dashboard...
+          <h1 className="font-serif text-3xl font-normal text-[#181A18]">Akun Admin Dibuat</h1>
+          <p className="text-sm text-[#525652]">
+            Akun admin untuk <strong>{formData.displayName}</strong> telah terdaftar. Mengarahkan ke dashboard.
           </p>
-          <div className="w-8 h-8 border-4 border-court-500 border-t-transparent rounded-full animate-spin mx-auto" />
+          <Spinner size="sm" />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex">
-      {/* Left: Decorative */}
-      <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden items-center justify-center p-12">
-        <div className="absolute inset-0 bg-gradient-to-br from-slate-800 via-slate-900 to-court-900" />
-        <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHZpZXdCb3g9IjAgMCA2MCA2MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48Y2lyY2xlIGN4PSIzMCIgY3k9IjMwIiByPSIxLjUiIGZpbGw9InJnYmEoMjU1LDI1NSwyNTUsMC4wNSkiLz48L3N2Zz4=')] opacity-60" />
+    <div className="min-h-screen flex bg-[#F7F6F2] text-[#181A18]">
+      {/* Left */}
+      <div className="hidden lg:flex lg:w-1/2 bg-[#163D2B] text-[#FAF8F3] px-12 py-10 flex-col justify-between">
+        <div>
+          <Link to="/" className="inline-flex items-center">
+            <BrandMark tone="dark" size="sm" subtitle="Setup Sistem Awal" />
+          </Link>
+        </div>
 
-        <div className="relative max-w-md text-white space-y-6">
-          <div className="w-16 h-16 bg-clay-500/20 backdrop-blur-sm rounded-xl flex items-center justify-center border border-clay-500/30">
-            <HiShieldCheck className="w-8 h-8 text-clay-400" />
+        <div className="max-w-md my-auto space-y-6">
+          <div className="w-12 h-12 bg-white/10 rounded-xl flex items-center justify-center border border-white/15">
+            <HiShieldCheck className="w-6 h-6 text-[#E5EDE8]" />
           </div>
-          <h1 className="text-4xl font-bold tracking-tight">
-            Setup Admin
+          <h1 className="font-serif text-4xl font-normal tracking-tight">
+            Setup Administrator Pertama
           </h1>
-          <p className="text-slate-300 text-lg leading-relaxed">
-            Buat akun administrator pertama untuk mengelola seluruh sistem Volta Tenis Club.
+          <p className="text-[#D6E2DA] text-sm leading-relaxed">
+            Buat akun administrator utama untuk mengelola jadwal operasional basecamp, daftar pelatih, anggota, dan pembayaran klub.
           </p>
-          <div className="space-y-3 pt-2">
-            {[
-              'Kelola semua lapangan tenis',
-              'Kelola anggota & pelatih',
-              'Kelola iuran & pembayaran',
-              'Lihat semua jadwal & booking',
-            ].map((item) => (
-              <div key={item} className="flex items-center gap-2.5">
-                <div className="w-1.5 h-1.5 rounded-full bg-clay-400" />
-                <span className="text-sm text-slate-300">{item}</span>
-              </div>
-            ))}
-          </div>
+          <ul className="space-y-2.5 pt-2 text-sm text-[#E5EDE8]">
+            <li>Kelola operasional dan kuota basecamp</li>
+            <li>Kelola keanggotaan member dan tim pelatih</li>
+            <li>Verifikasi pembayaran paket dan sesi latihan</li>
+            <li>Atur undangan privat admin dan pelatih baru</li>
+          </ul>
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-[#B8D1C2] pt-4 border-t border-white/15">
+          <span>Volta Tenis Club</span>
+          <span>Medan, Indonesia</span>
         </div>
       </div>
 
       {/* Right: Form */}
-      <div className="flex-1 flex items-center justify-center p-6 sm:p-12 bg-slate-50">
-        <div className="w-full max-w-md space-y-7">
-          {/* Mobile header */}
-          <div className="lg:hidden flex items-center justify-center gap-2.5">
-            <div className="w-11 h-11 bg-court-600 rounded-xl flex items-center justify-center shadow-lg shadow-court-600/30">
-              <span className="text-white font-black text-lg">V</span>
-            </div>
-            <span className="font-extrabold text-xl text-slate-900 tracking-tight">
-              VOLTA TENIS
-            </span>
+      <div className="flex-1 flex items-center justify-center p-6 sm:p-12 bg-white">
+        <div className="w-full max-w-md space-y-6">
+          <div className="lg:hidden flex justify-center">
+            <BrandMark size="sm" subtitle="Setup Awal" />
           </div>
 
-          <div className="text-center lg:text-left">
-            <div className="flex items-center gap-2 justify-center lg:justify-start mb-2">
-              <HiShieldCheck className="w-5 h-5 text-clay-500" />
-              <span className="text-xs font-bold text-clay-500 uppercase tracking-widest">
-                Setup Awal
-              </span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          <div>
+            <p className="text-xs font-medium text-[#5C412B] mb-1">
+              Inisialisasi sistem
+            </p>
+            <h2 className="font-serif text-3xl font-normal text-[#181A18] tracking-tight">
               Buat Akun Admin
             </h2>
-            <p className="mt-2 text-slate-500">
-              Isi data lengkap administrator sistem.
+            <p className="mt-1.5 text-sm text-[#525652]">
+              Isi data lengkap administrator utama sistem.
             </p>
           </div>
 
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm animate-in">
+            <div className="bg-[#FCEEEE] border border-[#E7BDBD] text-[#8E2A2A] px-4 py-3 rounded-lg text-xs font-medium">
               {error}
             </div>
           )}
@@ -231,7 +224,7 @@ const AdminSetupPage = () => {
           <form onSubmit={handleSubmit} className="space-y-4">
             <Input
               id="displayName"
-              label="Nama Lengkap Admin"
+              label="Nama lengkap admin"
               placeholder="Contoh: Admin Volta"
               value={formData.displayName}
               onChange={handleChange}
@@ -240,7 +233,7 @@ const AdminSetupPage = () => {
             />
             <Input
               id="email"
-              label="Email Admin"
+              label="Email admin"
               type="email"
               placeholder="admin@voltatenis.club"
               value={formData.email}
@@ -250,7 +243,7 @@ const AdminSetupPage = () => {
             />
             <Input
               id="phone"
-              label="No. Handphone"
+              label="Nomor handphone"
               type="tel"
               placeholder="08xxxxxxxxxx"
               value={formData.phone}
@@ -268,9 +261,9 @@ const AdminSetupPage = () => {
             {requiresSetupKey && (
               <Input
                 id="setupKey"
-                label="Kode Otorisasi Server (ADMIN_SETUP_KEY)"
+                label="Kode otorisasi server (ADMIN_SETUP_KEY)"
                 type="password"
-                placeholder="Masukkan kode rahasia pemilik server"
+                placeholder="Masukkan kode otorisasi server"
                 value={formData.setupKey}
                 onChange={handleChange}
                 icon={HiKey}
@@ -282,7 +275,7 @@ const AdminSetupPage = () => {
                 id="password"
                 label="Password"
                 type="password"
-                placeholder="Min. 6 karakter"
+                placeholder="Minimal 6 karakter"
                 value={formData.password}
                 onChange={handleChange}
                 icon={HiLockClosed}
@@ -300,18 +293,18 @@ const AdminSetupPage = () => {
               />
             </div>
 
-            <Button type="submit" loading={loading} className="w-full" size="lg" variant="cta">
-              <HiShieldCheck className="w-5 h-5" />
-              Buat Akun Admin
+            <Button type="submit" loading={loading} className="w-full" size="lg" variant="primary">
+              <HiShieldCheck className="w-4 h-4" />
+              <span>Buat Akun Admin</span>
             </Button>
           </form>
 
-          <p className="text-center text-sm text-slate-400">
+          <p className="text-center text-xs text-[#666B66]">
             Halaman ini hanya digunakan satu kali saat setup awal sistem.
           </p>
-          <p className="text-center text-sm text-slate-500">
+          <p className="text-center text-xs text-[#525652]">
             Sudah punya akun admin?{' '}
-            <Link to="/login" className="font-bold text-court-600 hover:text-court-500 transition-colors">
+            <Link to="/login" className="font-medium text-[#163D2B] hover:underline">
               Masuk di sini
             </Link>
           </p>
@@ -322,4 +315,3 @@ const AdminSetupPage = () => {
 };
 
 export default AdminSetupPage;
-

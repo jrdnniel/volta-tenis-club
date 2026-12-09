@@ -22,30 +22,31 @@ export class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-stone-50 flex items-center justify-center p-6 text-slate-800">
-          <div className="max-w-md w-full bg-white rounded-xl shadow-xl border border-stone-200/80 p-8 text-center space-y-5">
-            <div className="w-16 h-16 mx-auto bg-amber-50 rounded-xl flex items-center justify-center text-amber-600 border border-amber-200">
-              <HiExclamationTriangle className="w-8 h-8" />
+        <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center p-6 text-[#181A18]">
+          <div className="max-w-md w-full bg-white rounded-2xl shadow-[0_8px_24px_rgba(24,26,27,0.06)] border border-[rgba(24,26,24,0.09)] p-8 text-center space-y-5">
+            <div className="w-12 h-12 mx-auto bg-[#FFFBEB] rounded-xl flex items-center justify-center text-[#B45309] border border-[#D97706]/20">
+              <HiExclamationTriangle className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-                Terjadi Kendala Tampilan
+              <h2 className="text-xl font-medium text-[#181A18] tracking-tight">
+                Terjadi kendala tampilan
               </h2>
-              <p className="text-sm text-slate-500 mt-2 leading-relaxed">
-                Aplikasi mengalami kendala saat memuat komponen ini. Silakan muat ulang halaman.
+              <p className="text-sm text-[#525652] mt-2 leading-relaxed">
+                Aplikasi mengalami kendala saat memuat halaman ini. Muat ulang halaman untuk mencoba kembali.
               </p>
             </div>
             {this.state.error?.message && (
-              <div className="bg-stone-100 p-3 rounded-xl text-left text-xs font-mono text-slate-700 overflow-x-auto border border-stone-200">
+              <div className="bg-[#F0EEE8] p-3 rounded-lg text-left text-xs font-mono text-[#525652] overflow-x-auto border border-[rgba(24,26,24,0.08)]">
                 {this.state.error.message}
               </div>
             )}
             <button
+              type="button"
               onClick={this.handleReload}
-              className="w-full py-3 px-5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-md shadow-emerald-700/20 transition-all cursor-pointer"
+              className="w-full h-10 px-4 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <HiArrowPath className="w-4 h-4" />
-              <span>Muat Ulang Halaman</span>
+              <span>Muat ulang halaman</span>
             </button>
           </div>
         </div>
@@ -57,4 +58,3 @@ export class ErrorBoundary extends React.Component {
 }
 
 export default ErrorBoundary;
-

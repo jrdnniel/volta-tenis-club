@@ -9,9 +9,9 @@ export const BASECAMP_SCHEDULE_CONFIG = {
     scheduleDescriptions: [
       {
         daysText: 'Senin, Rabu, Kamis',
-        timeText: '08.30 – 10.30 WIB',
+        timeText: '08.00 – 10.00 WIB',
         days: [1, 3, 4],
-        slots: ['08:30', '09:30'],
+        slots: ['08:00', '09:00'],
       },
       {
         daysText: 'Senin – Minggu',
@@ -24,13 +24,13 @@ export const BASECAMP_SCHEDULE_CONFIG = {
   karya: {
     locationId: 'karya',
     name: 'Indoor Karya',
-    scheduleBadge: 'Senin – Kamis: 07.30 – 16.30 WIB',
+    scheduleBadge: 'Senin – Kamis: 07.00 – 16.00 WIB',
     scheduleDescriptions: [
       {
         daysText: 'Senin – Kamis',
-        timeText: '07.30 – 16.30 WIB',
+        timeText: '07.00 – 16.00 WIB',
         days: [1, 2, 3, 4],
-        slots: ['07:30', '08:30', '09:30', '10:30', '11:30', '12:30', '13:30', '14:30', '15:30'],
+        slots: ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00'],
       },
     ],
     closedDaysText: 'Jumat – Minggu Libur',
@@ -42,9 +42,9 @@ export const BASECAMP_SCHEDULE_CONFIG = {
     scheduleDescriptions: [
       {
         daysText: 'Senin, Selasa, Jumat',
-        timeText: '07.30 – 10.30 WIB',
+        timeText: '07.00 – 10.00 WIB',
         days: [1, 2, 5],
-        slots: ['07:30', '08:30', '09:30'],
+        slots: ['07:00', '08:00', '09:00'],
       },
       {
         daysText: 'Senin – Sabtu',
@@ -77,12 +77,87 @@ export const fetchBasecampScheduleConfig = async (forceRefresh = false) => {
 };
 
 export const saveBasecampScheduleConfig = async (newConfig) => {
-  await apiRequest('/api/courts/basecamp-schedule', {
+  const res = await apiRequest('/api/courts/basecamp-schedule', {
     method: 'PUT',
     body: JSON.stringify({ config: newConfig }),
   });
-  cachedScheduleConfig = newConfig;
-  return { success: true };
+  cachedScheduleConfig = res?.config || newConfig;
+  return { success: true, config: cachedScheduleConfig };
+};
+
+export const BASECAMP_MAX_COACHES = {
+  kosek: 4,
+  emerald: 2,
+  karya: 2,
+};
+
+export const getConfiguredCoachIdsFromSchedule = (scheduleConfig = BASECAMP_SCHEDULE_CONFIG) => {
+  const ids = new Set();
+  for (const locKey of ['kosek', 'karya', 'emerald']) {
+    const dayMap = scheduleConfig?.[locKey]?.daySchedules;
+    if (!dayMap || typeof dayMap !== 'object') continue;
+    for (const dayKey of Object.keys(dayMap)) {
+      const dayRule = dayMap[dayKey];
+      if (!dayRule?.isOpen) continue;
+      const assignments = Array.isArray(dayRule.coachAssignments) ? dayRule.coachAssignments : [];
+      for (const a of assignments) {
+        if (a?.coachId) ids.add(a.coachId);
+      }
+      const coachIds = Array.isArray(dayRule.coachIds) ? dayRule.coachIds : [];
+      for (const cid of coachIds) {
+        if (cid) ids.add(cid);
+      }
+    }
+  }
+  return ids;
+};
+
+export const isCanonicalHeadCoachName = (name = '') =>
+  /^(?:(?:coach\s+)?abdi(?:\s*\(head\s+coach\))?|head\s+coach\s+abdi)$/i.test(String(name).trim());
+
+export const findCoachAssignmentForSchedule = (schedule, coach) => {
+  const assignments = Array.isArray(schedule?.coachAssignments) ? schedule.coachAssignments : [];
+  const coachId = String(coach?.uid || coach?.id || '').trim();
+  const assignmentById = coachId
+    ? assignments.find((assignment) => String(assignment?.coachId || '').trim() === coachId)
+    : null;
+  if (assignmentById) return assignmentById;
+
+  if (!isCanonicalHeadCoachName(coach?.displayName || coach?.name)) return null;
+  return assignments.find((assignment) => isCanonicalHeadCoachName(assignment?.coachName)) || null;
+};
+
+export const isCoachAssignedToSchedule = (schedule, coach) => {
+  const coachId = String(coach?.uid || coach?.id || '').trim();
+  const assignedCoachIds = Array.isArray(schedule?.assignedCoachIds) ? schedule.assignedCoachIds : [];
+  return Boolean(coachId && assignedCoachIds.some((id) => String(id).trim() === coachId)) ||
+    Boolean(findCoachAssignmentForSchedule(schedule, coach));
+};
+
+export const getCoachAssignmentSlots = (schedule, coach) => {
+  const coachId = String(coach?.uid || coach?.id || '').trim();
+  const slotsFromMap = coachId ? schedule?.coachSlotsMap?.[coachId] : null;
+  if (Array.isArray(slotsFromMap) && slotsFromMap.length > 0) return slotsFromMap;
+
+  const assignment = findCoachAssignmentForSchedule(schedule, coach);
+  return Array.isArray(assignment?.slots) ? assignment.slots : [];
+};
+
+export const isCoachConfiguredForSchedule = (scheduleConfig, coach) => {
+  const coachId = String(coach?.uid || coach?.id || '').trim();
+  const configuredIds = getConfiguredCoachIdsFromSchedule(scheduleConfig);
+  if (coachId && Array.from(configuredIds).some((id) => String(id).trim() === coachId)) return true;
+
+  if (!isCanonicalHeadCoachName(coach?.displayName || coach?.name)) return false;
+  for (const location of Object.values(scheduleConfig || {})) {
+    const daySchedules = location?.daySchedules;
+    if (!daySchedules || typeof daySchedules !== 'object') continue;
+    for (const dayRule of Object.values(daySchedules)) {
+      if (!dayRule?.isOpen) continue;
+      if (findCoachAssignmentForSchedule({ coachAssignments: dayRule.coachAssignments }, coach)) return true;
+    }
+  }
+  return false;
 };
 
 export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConfig = null) => {
@@ -111,13 +186,73 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
     };
   }
 
-  const dateParts = typeof date === 'string' ? date.split('-').map(Number) : null;
+  const dateStr = typeof date === 'string' ? date.slice(0, 10) : '';
+  const dateParts = dateStr ? dateStr.split('-').map(Number) : null;
   const d = dateParts && dateParts.length === 3
     ? new Date(dateParts[0], dateParts[1] - 1, dateParts[2])
     : new Date(date);
 
   const dayOfWeek = d.getDay();
   const dayName = DAYS_OF_WEEK[dayOfWeek] || '';
+
+  const dayRule = config.daySchedules?.[String(dayOfWeek)];
+  if (dayRule) {
+    const coachAssignments = Array.isArray(dayRule.coachAssignments)
+      ? dayRule.coachAssignments.filter((a) => a?.coachId && Array.isArray(a.slots) && a.slots.length > 0)
+      : [];
+    const coachSlotsMap = {};
+    for (const a of coachAssignments) {
+      coachSlotsMap[a.coachId] = Array.from(new Set(a.slots)).sort();
+    }
+    const assignmentSlots = coachAssignments.flatMap((a) => a.slots || []);
+    const daySlots = Array.from(
+      new Set([...(Array.isArray(dayRule.slots) ? dayRule.slots : []), ...assignmentSlots])
+    ).sort();
+    const assignedCoachIds = Array.from(
+      new Set([
+        ...coachAssignments.map((a) => a.coachId),
+        ...(Array.isArray(dayRule.coachIds) ? dayRule.coachIds.filter(Boolean) : []),
+      ])
+    );
+
+    if (!dayRule.isOpen || daySlots.length === 0) {
+      return {
+        isOpen: false,
+        locId,
+        locName: config.name,
+        dayOfWeek,
+        dayName,
+        slots: [],
+        assignedCoachIds: [],
+        coachAssignments: [],
+        coachSlotsMap: {},
+        rules: [],
+        allRules: config.scheduleDescriptions || [],
+        closedReason: `Lapangan ${config.name} tidak memiliki jadwal operasional pada hari ${dayName}. ${config.closedDaysText ? `(${config.closedDaysText})` : ''}`,
+      };
+    }
+
+    return {
+      isOpen: true,
+      locId,
+      locName: config.name,
+      dayOfWeek,
+      dayName,
+      slots: daySlots,
+      assignedCoachIds,
+      coachAssignments,
+      coachSlotsMap,
+      rules: [
+        {
+          daysText: dayName,
+          timeText: `${daySlots[0].replace(':', '.')} – ${daySlots[daySlots.length - 1].replace(':', '.')} WIB`,
+          days: [dayOfWeek],
+          slots: daySlots,
+        },
+      ],
+      allRules: config.scheduleDescriptions || [],
+    };
+  }
 
   const matchingSchedules = (config.scheduleDescriptions || []).filter(
     (s) => Array.isArray(s.days) && s.days.includes(dayOfWeek)
@@ -131,6 +266,7 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
       dayOfWeek,
       dayName,
       slots: [],
+      assignedCoachIds: [],
       rules: [],
       allRules: config.scheduleDescriptions || [],
       closedReason: `Lapangan ${config.name} tidak memiliki jadwal operasional pada hari ${dayName}. ${config.closedDaysText ? `(${config.closedDaysText})` : ''}`,
@@ -147,6 +283,7 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
     dayOfWeek,
     dayName,
     slots: rawSlots,
+    assignedCoachIds: [],
     rules: matchingSchedules,
     allRules: config.scheduleDescriptions || [],
   };
@@ -180,7 +317,7 @@ export const VOLTA_BASECAMP_LOCATIONS = [
         isIndoor: false,
         surface: 'Hard Court',
         maxConcurrentSessions: 2,
-        description: 'Kosek Court 1 Outdoor (Kapasitas maks. 2 sesi latihan bersamaan)',
+        description: 'Kosek Court 1 Outdoor (Kapasitas maks. 2 slot latihan bersamaan)',
       },
       {
         id: 'kosek_2',
@@ -194,7 +331,7 @@ export const VOLTA_BASECAMP_LOCATIONS = [
         isIndoor: false,
         surface: 'Hard Court',
         maxConcurrentSessions: 2,
-        description: 'Kosek Court 2 Outdoor (Kapasitas maks. 2 sesi latihan bersamaan)',
+        description: 'Kosek Court 2 Outdoor (Kapasitas maks. 2 slot latihan bersamaan)',
       },
     ],
   },
@@ -226,7 +363,7 @@ export const VOLTA_BASECAMP_LOCATIONS = [
         isIndoor: false,
         surface: 'Hard Court',
         maxConcurrentSessions: 2,
-        description: 'Emerald Court 1 Outdoor (Kapasitas maks. 2 sesi latihan bersamaan)',
+        description: 'Emerald Court 1 Outdoor (Kapasitas maks. 2 slot latihan bersamaan)',
       },
     ],
   },
@@ -257,7 +394,7 @@ export const VOLTA_BASECAMP_LOCATIONS = [
         isIndoor: true,
         surface: 'Hard Court (Indoor)',
         maxConcurrentSessions: 2,
-        description: 'Indoor Karya Court 1 Tertutup Bebas Cuaca (Kapasitas maks. 2 sesi bersamaan)',
+        description: 'Indoor Karya Court 1 Tertutup Bebas Cuaca (Kapasitas maks. 2 slot bersamaan)',
       },
     ],
   },

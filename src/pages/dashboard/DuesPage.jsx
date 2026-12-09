@@ -185,7 +185,7 @@ const DuesPage = () => {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-            Iuran & Pembayaran Member
+            Pembayaran Member
           </h1>
           <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
             Semua pembayaran dan pembelian paket latihan member tercatat di sini. Verifikasi bukti transfer untuk mengubah status menjadi Lunas.
@@ -324,17 +324,18 @@ const DuesPage = () => {
               return (
                 <button
                   key={t.key}
+                  type="button"
                   onClick={() => setTab(t.key)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`flex items-center gap-2 px-3.5 h-9 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     active
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/70'
+                      ? 'bg-[#181A18] text-white'
+                      : 'bg-[#F0EEE8] text-[#525652] hover:bg-[#E4E1D8]'
                   }`}
                 >
                   <span>{t.label}</span>
                   <span
-                    className={`text-[11px] px-1.5 py-0.2 rounded-full font-extrabold ${
-                      active ? 'bg-white/20 text-white' : t.badgeColor
+                    className={`text-xs px-1.5 py-0.5 rounded-md font-mono tabular-nums font-medium ${
+                      active ? 'bg-white/15 text-white' : t.badgeColor
                     }`}
                   >
                     {t.count}
@@ -346,39 +347,39 @@ const DuesPage = () => {
 
           {/* Search Input */}
           <div className="relative min-w-[240px] sm:w-72">
-            <HiMagnifyingGlass className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <HiMagnifyingGlass className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#666B66]" />
             <input
               type="text"
-              placeholder="Cari member / paket..."
+              placeholder="Cari member atau paket"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-hidden focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700 transition-all font-medium"
+              className="w-full pl-9 pr-8 h-9 bg-[#F7F6F2] border border-[rgba(24,26,24,0.14)] rounded-lg text-xs text-[#181A18] placeholder-[#666B66] focus:outline-none focus:bg-white focus:border-[#163D2B] transition-colors"
             />
             {search && (
               <button
+                type="button"
                 onClick={() => setSearch('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#666B66] hover:text-[#181A18] text-xs cursor-pointer"
+                aria-label="Hapus pencarian"
               >
-                ✕
+                <HiXMark className="w-4 h-4" />
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* ========================================================
-          DAFTAR PEMBAYARAN IURAN & PAKET MEMBER
-          ======================================================== */}
+      {/* Daftar pembayaran paket dan keanggotaan */}
       <div className="space-y-4">
         {displayedPayments.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center shadow-xs">
-            <HiCheckCircle className="w-16 h-16 text-slate-300 mx-auto mb-3" />
-            <h3 className="text-lg font-bold text-slate-900 mb-1">
+          <div className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-12 text-center">
+            <HiCheckCircle className="w-12 h-12 text-[#9FA49F] mx-auto mb-3" />
+            <h3 className="text-base font-medium text-[#181A18] mb-1">
               {tab === 'pending'
                 ? 'Tidak Ada Pembayaran Menunggu Konfirmasi'
                 : 'Tidak Ditemukan Data Pembayaran'}
             </h3>
-            <p className="text-slate-500 text-xs max-w-sm mx-auto">
+            <p className="text-[#666B66] text-xs max-w-sm mx-auto">
               {tab === 'pending'
                 ? 'Seluruh pembayaran paket member saat ini telah diverifikasi lunas.'
                 : 'Tidak ada transaksi yang cocok dengan kriteria pencarian Anda.'}
@@ -398,71 +399,67 @@ const DuesPage = () => {
             return (
               <div
                 key={item.id}
-                className={`bg-white rounded-2xl border p-5 sm:p-6 shadow-xs transition-all duration-200 ${
+                className={`bg-white rounded-xl border p-5 sm:p-6 shadow-[0_1px_2px_rgba(24,26,24,0.04)] transition-colors ${
                   isLunas
-                    ? 'border-slate-200/80 hover:border-emerald-400'
-                    : 'border-amber-300/90 bg-gradient-to-r from-amber-50/25 via-white to-white hover:border-amber-400'
+                    ? 'border-[rgba(24,26,24,0.09)] hover:border-[rgba(24,26,24,0.2)]'
+                    : 'border-[#E5CFA0] hover:border-[#D97706]/50'
                 }`}
               >
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-                  {/* Bagian Profil Member & Detail Paket */}
                   <div className="min-w-0 space-y-3 flex-1">
-                    {/* Baris Status & Kategori */}
-                    <div className="flex items-center gap-2.5 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium ${
                           isLunas
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            ? 'bg-[#EEF4F0] text-[#163D2B] border border-[#BDD3C5]'
                             : item.paymentStatus === 'rejected'
-                            ? 'bg-red-100 text-red-800 border border-red-200'
-                            : 'bg-amber-100 text-amber-900 border border-amber-300 animate-pulse'
+                            ? 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]'
+                            : 'bg-[#FFFBEB] text-[#92400E] border border-[#E5CFA0]'
                         }`}
                       >
                         {isLunas ? (
                           <>
-                            <HiCheckCircle className="w-4 h-4 text-emerald-700" />
-                            <span>PEMBAYARAN BERHASIL (LUNAS)</span>
+                            <HiCheckCircle className="w-3.5 h-3.5 text-[#163D2B]" />
+                            <span>Pembayaran berhasil (lunas)</span>
                           </>
                         ) : item.paymentStatus === 'rejected' ? (
                           <>
-                            <HiXMark className="w-4 h-4 text-red-700" />
-                            <span>TIDAK VALID (MENUNGGU UNGGAH ULANG)</span>
+                            <HiXMark className="w-3.5 h-3.5 text-[#B91C1C]" />
+                            <span>Tidak valid (menunggu unggah ulang)</span>
                           </>
                         ) : (
                           <>
-                            <HiClock className="w-4 h-4 text-amber-700" />
-                            <span>MENUNGGU VERIFIKASI ADMIN</span>
+                            <HiClock className="w-3.5 h-3.5 text-[#92400E]" />
+                            <span>Menunggu verifikasi admin</span>
                           </>
                         )}
                       </span>
 
                       {item.packageCategory && (
-                        <span className="text-xs px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-600 font-semibold border border-slate-200">
+                        <span className="text-xs px-2.5 py-0.5 rounded-md bg-[#F0EEE8] text-[#525652] font-medium border border-[rgba(24,26,24,0.08)]">
                           {item.packageCategory}
                         </span>
                       )}
                     </div>
 
-                    {/* Member & Nama Paket */}
                     <div className="flex items-start gap-3.5">
-                      {/* Avatar */}
-                      <div className="w-11 h-11 rounded-xl bg-slate-900 text-white font-extrabold flex items-center justify-center shrink-0 shadow-xs text-sm">
+                      <div className="w-10 h-10 rounded-lg bg-[#163D2B] text-white font-medium flex items-center justify-center shrink-0 text-sm">
                         {item.userName ? item.userName.charAt(0).toUpperCase() : 'M'}
                       </div>
 
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <p className="text-base font-bold text-slate-900">
+                          <p className="text-base font-medium text-[#181A18]">
                             {item.userName}
                           </p>
                           {item.userEmail && (
-                            <span className="text-xs text-slate-400 font-normal">
+                            <span className="text-xs text-[#666B66]">
                               ({item.userEmail})
                             </span>
                           )}
                         </div>
 
-                        <h3 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight mt-0.5">
+                        <h3 className="text-sm sm:text-base font-semibold text-[#181A18] tracking-tight mt-0.5">
                           {item.packageName}
                         </h3>
 
@@ -530,7 +527,7 @@ const DuesPage = () => {
                   <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-3 pt-3 lg:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
                     <div className="text-left sm:text-right">
                       <span className="text-[11px] font-medium text-slate-400 block">
-                        Nominal Tagihan
+                        Nominal Pembayaran
                       </span>
                       <p className="text-base font-bold text-slate-900 tracking-tight">
                         {formatCurrency(item.amount)}
@@ -628,8 +625,8 @@ const DuesPage = () => {
                 </span>
               </div>
               <div className="flex justify-between items-center py-1">
-                <span className="text-slate-500 font-bold">Total Pembayaran:</span>
-                <strong className="text-emerald-700 text-base font-extrabold">
+                <span className="text-[#525652] font-semibold">Total Pembayaran:</span>
+                <strong className="text-[#163D2B] text-base font-semibold tabular-nums">
                   {formatCurrency(selectedItem.amount)}
                 </strong>
               </div>

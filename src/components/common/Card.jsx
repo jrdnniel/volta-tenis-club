@@ -3,11 +3,13 @@ const Card = ({ children, className = '', padding = true, hover = false, onClick
     <div
       onClick={onClick}
       className={`
-        bg-white rounded-xl border border-slate-200
+        bg-white rounded-xl border border-[rgba(24,26,24,0.09)]
+        shadow-[0_1px_2px_rgba(24,26,24,0.04)]
         ${padding ? 'p-5 sm:p-6' : ''}
-        ${hover
-          ? 'hover:border-slate-300 hover:shadow-xs transition-colors cursor-pointer'
-          : 'shadow-2xs'
+        ${
+          hover
+            ? 'hover:border-[rgba(24,26,24,0.2)] transition-colors duration-150 cursor-pointer'
+            : ''
         }
         ${className}
       `}
@@ -22,7 +24,9 @@ const CardHeader = ({ children, className = '' }) => (
 );
 
 const CardTitle = ({ children, className = '' }) => (
-  <h3 className={`text-lg font-bold text-slate-900 tracking-tight ${className}`}>{children}</h3>
+  <h3 className={`text-base sm:text-lg font-medium text-[#181A18] tracking-tight ${className}`}>
+    {children}
+  </h3>
 );
 
 Card.Header = CardHeader;

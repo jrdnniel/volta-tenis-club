@@ -170,7 +170,7 @@ const RateCardPage = () => {
       setSaveErrorMessage('');
       await saveBasecampScheduleConfig(tempConfig, currentUser?.uid || userProfile?.name || 'admin');
       setScheduleConfig(tempConfig);
-      setSaveSuccessMessage('Jadwal operasional basecamp berhasil diperbarui dan disimpan!');
+      setSaveSuccessMessage('Jadwal operasional basecamp berhasil diperbarui dan disimpan');
       setTimeout(() => {
         setIsEditScheduleModalOpen(false);
         setSaveSuccessMessage('');
@@ -189,14 +189,14 @@ const RateCardPage = () => {
   const emeraldSched = scheduleConfig.emerald?.scheduleDescriptions || [];
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-16 font-sans">
+    <div className="space-y-6 max-w-6xl mx-auto pb-16">
       {/* Header Halaman */}
       <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-medium text-[#181A18] tracking-tight">
             Official Rate Card
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
+          <p className="text-xs sm:text-sm text-[#666B66] mt-1 max-w-2xl leading-relaxed">
             Daftar paket pelatihan resmi Volta Tenis Club. Terbagi menjadi Paket Basecamp Volta (Kosek, Emerald, Karya) dan Paket Out Basecamp (lapangan pilihan member).
           </p>
         </div>
@@ -204,85 +204,28 @@ const RateCardPage = () => {
         {/* Khusus Admin: Tombol Edit Jadwal Basecamp */}
         {isAdmin && (
           <button
+            type="button"
             onClick={handleOpenEditSchedule}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-xs sm:text-sm font-semibold transition-colors self-start md:self-auto shadow-xs"
+            className="inline-flex items-center gap-2 px-4 h-9 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-xs sm:text-sm font-medium transition-colors self-start md:self-auto cursor-pointer"
           >
-            <HiCog6Tooth className="w-4 h-4 text-emerald-200" />
+            <HiCog6Tooth className="w-4 h-4 text-[#DCE7E0]" />
             <span>Edit Jadwal Basecamp</span>
           </button>
         )}
       </div>
 
       {/* Info Banner Kebijakan Lapangan & Jadwal Resmi Basecamp */}
-      <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-3">
-        <HiInformationCircle className="w-5 h-5 text-emerald-800 shrink-0 mt-0.5" />
-        <div className="text-xs text-emerald-950 leading-relaxed space-y-2 w-full">
+      <div className="p-4 bg-[#EEF4F0] border border-[#BDD3C5] rounded-xl flex items-start gap-3">
+        <HiInformationCircle className="w-5 h-5 text-[#163D2B] shrink-0 mt-0.5" />
+        <div className="text-xs text-[#181A18] leading-relaxed space-y-2 w-full">
           <div>
-            <p className="font-bold text-emerald-900">Ketentuan Lapangan Latihan Resmi Volta:</p>
-            <p className="text-emerald-800 mt-0.5">
-              • <strong>Paket Basecamp:</strong> Fasilitas lapangan resmi di Basecamp Volta (Kosek Polonia, Emerald Garden, Indoor Karya) sudah termasuk. Member paket Basecamp juga dapat memilih bermain di Out Basecamp jika diinginkan (biaya sewa lapangan luar ditanggung pribadi oleh member).
+            <p className="font-semibold text-[#163D2B]">Ketentuan Lapangan Latihan Resmi Volta</p>
+            <p className="text-[#525652] mt-0.5">
+              • <strong className="text-[#181A18]">Paket Basecamp:</strong> Fasilitas lapangan resmi di Basecamp Volta (Kosek Polonia, Emerald Garden, Indoor Karya) sudah termasuk. Member paket Basecamp juga dapat memilih bermain di Out Basecamp (biaya sewa lapangan luar ditanggung pribadi oleh member).
             </p>
-            <p className="text-emerald-800">
-              • <strong>Paket Out Basecamp:</strong> Khusus untuk latihan di lapangan luar pilihan member. Member paket Out Basecamp tidak dapat menggunakan lapangan Basecamp yang disediakan Volta.
+            <p className="text-[#525652]">
+              • <strong className="text-[#181A18]">Paket Out Basecamp:</strong> Khusus untuk latihan di lapangan luar pilihan member. Member paket Out Basecamp tidak dapat menggunakan lapangan Basecamp yang disediakan Volta.
             </p>
-          </div>
-
-          <div className="pt-2 border-t border-emerald-200/80">
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-bold text-emerald-900">
-                Jadwal Operasional Resmi In Basecamp Volta Tennis Club:
-              </p>
-              {isAdmin && (
-                <button
-                  onClick={handleOpenEditSchedule}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded text-[11px] font-semibold transition-colors shadow-2xs"
-                >
-                  <HiCog6Tooth className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Ubah Jadwal</span>
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2 text-[11px]">
-              {/* Kosek */}
-              <div className="bg-white/80 p-2.5 rounded-lg border border-emerald-100">
-                <span className="font-bold text-slate-900 block">Kosek Polonia:</span>
-                {kosekSched.map((s, idx) => (
-                  <span key={idx} className="text-slate-600 block">
-                    • {s.daysText}: {s.timeText}
-                  </span>
-                ))}
-                {scheduleConfig.kosek?.closedDaysText && (
-                  <span className="text-slate-400 block">• {scheduleConfig.kosek.closedDaysText}</span>
-                )}
-              </div>
-
-              {/* Karya */}
-              <div className="bg-white/80 p-2.5 rounded-lg border border-emerald-100">
-                <span className="font-bold text-slate-900 block">Indoor Karya (Bebas Hujan):</span>
-                {karyaSched.map((s, idx) => (
-                  <span key={idx} className="text-slate-600 block">
-                    • {s.daysText}: {s.timeText}
-                  </span>
-                ))}
-                {scheduleConfig.karya?.closedDaysText && (
-                  <span className="text-slate-400 block">• {scheduleConfig.karya.closedDaysText}</span>
-                )}
-              </div>
-
-              {/* Emerald */}
-              <div className="bg-white/80 p-2.5 rounded-lg border border-emerald-100">
-                <span className="font-bold text-slate-900 block">Emerald Garden:</span>
-                {emeraldSched.map((s, idx) => (
-                  <span key={idx} className="text-slate-600 block">
-                    • {s.daysText}: {s.timeText}
-                  </span>
-                ))}
-                {scheduleConfig.emerald?.closedDaysText && (
-                  <span className="text-slate-400 block">• {scheduleConfig.emerald.closedDaysText}</span>
-                )}
-              </div>
-            </div>
           </div>
         </div>
       </div>
@@ -546,7 +489,7 @@ const RateCardPage = () => {
 
                   <div className="pt-2 text-xs text-emerald-200/80 space-y-1">
                     <p>• Masa berlaku paket 10 sesi adalah 1 tahun.</p>
-                    <p>• 1 lapangan basecamp berkapasitas maks. 2 sesi bersamaan.</p>
+                    <p>• 1 lapangan basecamp berkapasitas maks. 2 slot bersamaan.</p>
                     <p className="text-amber-200 font-medium pt-1 border-t border-white/10">
                       Rain Policy: &lt;15 mnt reschedule free di web (kuota kembali otomatis), 15&mdash;30 mnt bayar 1/2 harga paket per hari via Admin (kuota tetap utuh), &gt;30&mdash;60 mnt paket (per hari) hangus.
                     </p>
@@ -755,9 +698,6 @@ const RateCardPage = () => {
           {/* Header Sub-Section Junior Class */}
           <div className="p-5 bg-[#0F3224] text-white rounded-xl border border-emerald-900 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <span className="text-xs uppercase font-semibold text-emerald-300 tracking-wider block mb-1">
-                Program Pembinaan Usia Dini
-              </span>
               <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                 Volta Junior Tennis Class
               </h2>
@@ -787,7 +727,7 @@ const RateCardPage = () => {
                     Junior Group Class
                   </h3>
                   <p className="text-xs text-sky-100 mt-0.5">
-                    Hari Minggu · 08:00 &mdash; 10:00 WIB (120 Menit)
+                    Jadwal, tempat &amp; coach ditentukan Admin (120 Menit)
                   </p>
                 </div>
 
@@ -805,7 +745,7 @@ const RateCardPage = () => {
                     <span className="font-semibold text-sky-200">Maks. 13 Anak</span>
                   </div>
                   <div className="pt-1 border-t border-white/10 text-xs text-sky-200">
-                    <strong>Lokasi:</strong> The Racket Club (TRC) & Basecamp Polonia Kosek.
+                    <strong>Lokasi:</strong> Diumumkan Admin pada jadwal kelas.
                   </div>
                   <div className="pt-1 text-xs text-amber-200 font-medium">
                     Pelatih ditentukan oleh Admin Volta.
@@ -827,7 +767,7 @@ const RateCardPage = () => {
                   <ul className="pt-2 text-xs text-sky-100 space-y-1">
                     <li>• Pelatih ditentukan langsung oleh Admin Volta</li>
                     <li>• Fokus koordinasi motorik, kelincahan, dan fun games</li>
-                    <li>• Lokasi: The Racket Club (TRC) / Polonia Kosek</li>
+                    <li>• Jadwal dan lokasi kelas diterbitkan oleh Admin</li>
                   </ul>
                 </div>
               </div>
@@ -937,14 +877,14 @@ const RateCardPage = () => {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-in overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#181A18]/65 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-3xl my-6 bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]"
+            className="relative w-full max-w-3xl my-6 bg-white rounded-xl shadow-[0_12px_32px_rgba(24,26,24,0.16)] border border-[rgba(24,26,24,0.12)] overflow-hidden flex flex-col max-h-[90vh]"
           >
             {/* Header Modal */}
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+            <div className="px-6 py-4 bg-[#181A18] text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center text-white font-bold">
                   <HiCog6Tooth className="w-5 h-5" />
@@ -980,7 +920,7 @@ const RateCardPage = () => {
             )}
 
             {/* Tab Pilihan Lokasi Basecamp */}
-            <div className="flex border-b border-slate-200 bg-slate-50 px-6 pt-3 gap-2 overflow-x-auto shrink-0">
+            <div className="flex border-b border-[rgba(24,26,24,0.09)] bg-[#F7F6F2] px-6 pt-3 gap-2 overflow-x-auto shrink-0">
               {[
                 { id: 'kosek', name: 'Kosek Polonia (2 Court)' },
                 { id: 'karya', name: 'Indoor Karya (1 Court)' },
@@ -988,11 +928,12 @@ const RateCardPage = () => {
               ].map((loc) => (
                 <button
                   key={loc.id}
+                  type="button"
                   onClick={() => setEditingLocationId(loc.id)}
-                  className={`px-4 py-2.5 text-xs font-bold rounded-t-lg transition-all border-t border-x -mb-px ${
+                  className={`px-4 py-2.5 text-xs font-medium rounded-t-lg transition-colors border-t border-x -mb-px cursor-pointer ${
                     editingLocationId === loc.id
-                      ? 'bg-white border-slate-200 text-emerald-800 border-b-white shadow-2xs'
-                      : 'border-transparent text-slate-500 hover:text-slate-800 bg-transparent'
+                      ? 'bg-white border-[rgba(24,26,24,0.09)] text-[#163D2B] border-b-white'
+                      : 'border-transparent text-[#666B66] hover:text-[#181A18] bg-transparent'
                   }`}
                 >
                   {loc.name}
@@ -1212,14 +1153,14 @@ const RateCardPage = () => {
           role="dialog"
           aria-modal="true"
           onClick={() => setModalImage(null)}
-          className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-sm cursor-zoom-out"
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-[#181A18]/80 cursor-zoom-out"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-lg sm:max-w-xl max-h-[90vh] flex flex-col bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-white/20 animate-in cursor-default mx-auto"
+            className="relative w-full max-w-lg sm:max-w-xl max-h-[90vh] flex flex-col bg-[#181A18] rounded-xl overflow-hidden shadow-[0_12px_32px_rgba(24,26,24,0.24)] border border-white/15 cursor-default mx-auto"
           >
             {/* Header Modal */}
-            <div className="px-4 py-3 bg-slate-950 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+            <div className="px-4 py-3 bg-[#121412] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
                 <p className="font-semibold text-white text-xs sm:text-sm truncate">

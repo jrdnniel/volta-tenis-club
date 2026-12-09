@@ -23,7 +23,9 @@ export const generateOtpCode = () => String(crypto.randomInt(100000, 1000000));
  * dan dikembalikan sebagai fallback pengujian lokal.
  */
 export const sendOtpCode = async ({ channel, target, otpCode, purpose = 'register', recipientName = '' }) => {
-  const isDevMode = String(process.env.OTP_DEV_MODE || 'true').toLowerCase() === 'true';
+  const isDevMode =
+    process.env.NODE_ENV !== 'production' &&
+    String(process.env.OTP_DEV_MODE || 'false').toLowerCase() === 'true';
   const actionLabel =
     purpose === 'forgot_password'
       ? 'Reset Kata Sandi'

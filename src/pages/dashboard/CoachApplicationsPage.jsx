@@ -143,13 +143,13 @@ const CoachApplicationsPage = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[#181A18] tracking-tight">
             Lamaran Pelatih
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
+          <p className="text-sm text-[#525652] mt-1 max-w-2xl leading-relaxed">
             Review dan kelola lamaran calon pelatih.
             {pendingCount > 0 && (
-              <span className="text-amber-600 font-semibold ml-1">
+              <span className="text-[#92400E] font-medium ml-1 tabular-nums">
                 ({pendingCount} menunggu review)
               </span>
             )}
@@ -158,7 +158,7 @@ const CoachApplicationsPage = () => {
 
         {/* Filter */}
         <div className="flex items-center gap-2">
-          <HiFunnel className="w-4 h-4 text-slate-400" />
+          <HiFunnel className="w-4 h-4 text-[#666B66]" />
           {[
             { key: 'all', label: 'Semua' },
             { key: APPLICATION_STATUS.PENDING, label: 'Pending' },
@@ -168,10 +168,10 @@ const CoachApplicationsPage = () => {
             <button
               key={key}
               onClick={() => setFilter(key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                 filter === key
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                  ? 'bg-[#163D2B] text-white'
+                  : 'bg-[#F0EEE8] text-[#525652] hover:bg-[#E5E2DA]'
               }`}
             >
               {label}
@@ -185,12 +185,12 @@ const CoachApplicationsPage = () => {
         <div className="p-5">
           {loading ? (
             <div className="flex items-center justify-center py-10">
-              <div className="w-8 h-8 border-3 border-emerald-200 border-t-emerald-600 rounded-full animate-spin" />
+              <div className="w-7 h-7 border-2 border-[#BDD3C5] border-t-[#163D2B] rounded-full animate-spin" />
             </div>
           ) : filteredApps.length === 0 ? (
             <div className="text-center py-10">
-              <HiAcademicCap className="w-10 h-10 text-slate-200 mx-auto mb-3" />
-              <p className="text-slate-400 text-sm">
+              <HiAcademicCap className="w-10 h-10 text-[#666B66]/40 mx-auto mb-3" />
+              <p className="text-[#525652] text-sm">
                 {filter === 'all' ? 'Belum ada lamaran masuk.' : 'Tidak ada lamaran dengan status ini.'}
               </p>
             </div>
@@ -202,24 +202,24 @@ const CoachApplicationsPage = () => {
                 return (
                   <div
                     key={app.id}
-                    className="p-4 rounded-xl border border-slate-200 hover:border-emerald-200 hover:shadow-sm bg-white transition-all"
+                    className="p-4 rounded-xl border border-[rgba(24,26,24,0.09)] hover:border-[#BDD3C5] bg-white transition-colors"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
-                          <h4 className="font-bold text-slate-800">{app.fullName}</h4>
+                          <h4 className="font-semibold text-[#181A18]">{app.fullName}</h4>
                           <Badge variant={config.variant}>{config.label}</Badge>
                         </div>
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#666B66]">
                           <span className="flex items-center gap-1">
                             <HiEnvelope className="w-3.5 h-3.5" />
                             {app.email}
                           </span>
-                          <span className="flex items-center gap-1">
+                          <span className="flex items-center gap-1 font-mono tabular-nums">
                             <HiPhone className="w-3.5 h-3.5" />
                             {app.phone}
                           </span>
-                          <span className="flex items-center gap-1">
+                          <span className="flex items-center gap-1 font-mono tabular-nums">
                             <HiClock className="w-3.5 h-3.5" />
                             {formatDate(app.createdAt)}
                           </span>
@@ -234,7 +234,7 @@ const CoachApplicationsPage = () => {
                           setGeneratedCoachInvite(null);
                           setInviteError('');
                         }}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors whitespace-nowrap"
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-[#F0EEE8] text-[#181A18] hover:bg-[#E5E2DA] transition-colors whitespace-nowrap"
                       >
                         <HiEye className="w-4 h-4" />
                         Detail
@@ -259,40 +259,40 @@ const CoachApplicationsPage = () => {
             {/* Applicant Info */}
             <div className="space-y-3">
               <div>
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Nama</p>
-                <p className="text-sm font-bold text-slate-800 mt-0.5">{selectedApp.fullName}</p>
+                <p className="text-xs font-medium text-[#666B66]">Nama</p>
+                <p className="text-sm font-semibold text-[#181A18] mt-0.5">{selectedApp.fullName}</p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Email</p>
-                  <p className="text-sm text-slate-700 mt-0.5">{selectedApp.email}</p>
+                  <p className="text-xs font-medium text-[#666B66]">Email</p>
+                  <p className="text-sm text-[#181A18] mt-0.5">{selectedApp.email}</p>
                 </div>
                 <div>
-                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Telepon</p>
-                  <p className="text-sm text-slate-700 mt-0.5">{selectedApp.phone}</p>
+                  <p className="text-xs font-medium text-[#666B66]">Telepon</p>
+                  <p className="text-sm font-mono tabular-nums text-[#181A18] mt-0.5">{selectedApp.phone}</p>
                 </div>
               </div>
               <div>
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Pengalaman</p>
-                <p className="text-sm text-slate-700 mt-0.5 whitespace-pre-wrap">
+                <p className="text-xs font-medium text-[#666B66]">Pengalaman</p>
+                <p className="text-sm text-[#525652] mt-0.5 whitespace-pre-wrap">
                   {selectedApp.experience || '-'}
                 </p>
               </div>
               <div>
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Sertifikasi</p>
-                <p className="text-sm text-slate-700 mt-0.5 whitespace-pre-wrap">
+                <p className="text-xs font-medium text-[#666B66]">Sertifikasi</p>
+                <p className="text-sm text-[#525652] mt-0.5 whitespace-pre-wrap">
                   {selectedApp.certifications || '-'}
                 </p>
               </div>
               <div>
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Motivasi</p>
-                <p className="text-sm text-slate-700 mt-0.5 whitespace-pre-wrap">
+                <p className="text-xs font-medium text-[#666B66]">Motivasi</p>
+                <p className="text-sm text-[#525652] mt-0.5 whitespace-pre-wrap">
                   {selectedApp.motivation || '-'}
                 </p>
               </div>
               <div>
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Tanggal Melamar</p>
-                <p className="text-sm text-slate-700 mt-0.5">{formatDate(selectedApp.createdAt)}</p>
+                <p className="text-xs font-medium text-[#666B66]">Tanggal Melamar</p>
+                <p className="text-sm font-mono tabular-nums text-[#525652] mt-0.5">{formatDate(selectedApp.createdAt)}</p>
               </div>
             </div>
 
@@ -300,15 +300,15 @@ const CoachApplicationsPage = () => {
             {selectedApp.status === APPLICATION_STATUS.PENDING && (
               <>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                  <label className="block text-xs font-medium text-[#525652] mb-1.5">
                     Catatan Review (opsional)
                   </label>
                   <textarea
                     value={reviewNote}
                     onChange={(e) => setReviewNote(e.target.value)}
                     rows={2}
-                    placeholder="Tulis catatan untuk internal..."
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 placeholder-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-400 resize-none"
+                    placeholder="Tulis catatan untuk internal"
+                    className="w-full px-3 py-2 bg-white border border-[rgba(24,26,24,0.14)] rounded-lg text-sm text-[#181A18] placeholder-[#666B66]/60 focus:outline-none focus:border-[#163D2B] resize-none"
                   />
                 </div>
 
@@ -336,9 +336,9 @@ const CoachApplicationsPage = () => {
 
             {/* Already reviewed */}
             {selectedApp.status !== APPLICATION_STATUS.PENDING && (
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="p-3.5 rounded-xl bg-[#F7F6F2] border border-[rgba(24,26,24,0.09)] space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-[#525652]">
                     Status: <Badge variant={statusConfig[selectedApp.status]?.variant}>{statusConfig[selectedApp.status]?.label}</Badge>
                   </p>
                   {selectedApp.status === APPLICATION_STATUS.APPROVED && !generatedCoachInvite && (
@@ -353,39 +353,39 @@ const CoachApplicationsPage = () => {
                   )}
                 </div>
                 {selectedApp.reviewNote && (
-                  <p className="text-xs text-slate-500">Catatan: {selectedApp.reviewNote}</p>
+                  <p className="text-xs text-[#525652]">Catatan: {selectedApp.reviewNote}</p>
                 )}
               </div>
             )}
 
             {inviteError && (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+              <div className="p-3 rounded-xl bg-[#FFFBEB] border border-[#E5CFA0] text-xs text-[#92400E]">
                 {inviteError}
               </div>
             )}
 
             {generatedCoachInvite && (
-              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
+              <div className="p-4 rounded-xl bg-[#EEF4F0] border border-[#BDD3C5] space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <p className="font-bold text-emerald-950">
-                    ✓ Undangan Privat Pelatih Siap Dikirim
+                  <p className="font-semibold text-[#163D2B]">
+                    Undangan Privat Pelatih Siap Dikirim
                   </p>
                   <button
                     type="button"
                     onClick={handleCopyCoachInviteMsg}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#163D2B] hover:bg-[#112F21] text-white font-semibold text-xs cursor-pointer transition-colors"
                   >
                     <HiClipboard className="w-3.5 h-3.5" />
-                    <span>{copiedCoachInvite ? 'Pesan Tersalin!' : 'Salin Link + PIN untuk WhatsApp'}</span>
+                    <span>{copiedCoachInvite ? 'Pesan Tersalin' : 'Salin Link + PIN untuk WhatsApp'}</span>
                   </button>
                 </div>
-                <p className="text-emerald-900">
+                <p className="text-[#163D2B]">
                   Email Terkunci: <strong>{generatedCoachInvite.targetEmail}</strong> &bull; PIN Keamanan:{' '}
-                  <strong className="font-mono text-sm bg-white px-2 py-0.5 rounded border border-emerald-300">
+                  <strong className="font-mono text-sm bg-white px-2 py-0.5 rounded border border-[#BDD3C5]">
                     {generatedCoachInvite.accessPin}
                   </strong>
                 </p>
-                <p className="font-mono text-[11px] text-slate-600 break-all bg-white/80 p-2 rounded border border-emerald-200">
+                <p className="font-mono text-[11px] text-[#525652] break-all bg-white p-2 rounded border border-[#BDD3C5]">
                   {`${window.location.origin}/coach/invite?token=${generatedCoachInvite.code}`}
                 </p>
               </div>

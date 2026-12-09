@@ -6,9 +6,9 @@ export const BASECAMP_SCHEDULE_CONFIG = {
     scheduleDescriptions: [
       {
         daysText: 'Senin, Rabu, Kamis',
-        timeText: '08.30 – 10.30 WIB',
+        timeText: '08.00 – 10.00 WIB',
         days: [1, 3, 4],
-        slots: ['08:30', '09:30'],
+        slots: ['08:00', '09:00'],
       },
       {
         daysText: 'Senin – Minggu',
@@ -21,13 +21,13 @@ export const BASECAMP_SCHEDULE_CONFIG = {
   karya: {
     locationId: 'karya',
     name: 'Indoor Karya',
-    scheduleBadge: 'Senin – Kamis: 07.30 – 16.30 WIB',
+    scheduleBadge: 'Senin – Kamis: 07.00 – 16.00 WIB',
     scheduleDescriptions: [
       {
         daysText: 'Senin – Kamis',
-        timeText: '07.30 – 16.30 WIB',
+        timeText: '07.00 – 16.00 WIB',
         days: [1, 2, 3, 4],
-        slots: ['07:30', '08:30', '09:30', '10:30', '11:30', '12:30', '13:30', '14:30', '15:30'],
+        slots: ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00'],
       },
     ],
     closedDaysText: 'Jumat – Minggu Libur',
@@ -39,9 +39,9 @@ export const BASECAMP_SCHEDULE_CONFIG = {
     scheduleDescriptions: [
       {
         daysText: 'Senin, Selasa, Jumat',
-        timeText: '07.30 – 10.30 WIB',
+        timeText: '07.00 – 10.00 WIB',
         days: [1, 2, 5],
-        slots: ['07:30', '08:30', '09:30'],
+        slots: ['07:00', '08:00', '09:00'],
       },
       {
         daysText: 'Senin – Sabtu',
@@ -64,7 +64,7 @@ export const DEFAULT_COURTS = [
     type: 'basecamp',
     environment: 'outdoor',
     surface: 'Hard Court',
-    pricePerHour: 0,
+    pricePerHour: 0,  
     isIndoor: false,
     isActive: true,
     maxConcurrentSessions: 2,
@@ -395,7 +395,7 @@ export const OFFICIAL_RATE_CARD_PACKAGES = [
     category: 'junior',
     categoryName: 'Junior Class Volta',
     packageType: 'junior_group',
-    allowedCourtTypes: ['basecamp', 'out_basecamp'],
+    allowedCourtTypes: ['basecamp'],
     badge: 'Junior Group (Non-Private)',
     name: 'Junior Class with Coach Volta (Non-Private)',
     price: 200000,
@@ -403,9 +403,9 @@ export const OFFICIAL_RATE_CARD_PACKAGES = [
     duration: '120 Menit (08:00 - 10:00 WIB)',
     courtNote: 'The Racket Club (TRC) & Basecamp Polonia Kosek',
     coachPolicy: 'Pelatih ditentukan langsung oleh Admin Volta (member tidak dapat memilih pelatih).',
-    courtPolicy: 'Kelas kelompok junior di hari Minggu pukul 08:00 - 10:00 pagi di TRC / Basecamp Polonia Kosek. Maksimal 13 anak per sesi. Pelatih ditentukan oleh Admin Volta.',
-    description: 'Kelas tenis kelompok bersama coach Volta khusus anak-anak (mulai 5/6 tahun) setiap hari Minggu jam 08:00 - 10:00 pagi di TRC & Basecamp Kosek. Pelatih ditentukan langsung oleh Admin Volta (member tidak memilih pelatih). Kuota maks. 13 anak, fokus motorik, teknik dasar, dan fun drills.',
-    features: ['Usia Mulai 5 / 6 Tahun', 'Pelatih Ditentukan oleh Admin Volta (Non-Private)', 'Setiap Hari Minggu (08:00 - 10:00 Pagi)', 'Durasi 120 Menit (2 Jam Penuh)', 'Kuota Maksimal 13 Slot Junior', 'Lokasi: The Racket Club (TRC) & Basecamp Kosek', 'Tarif Rp 200.000 / anak / sesi'],
+    courtPolicy: 'Jadwal, tempat, dan coach ditentukan Admin Volta dan diterbitkan sebagai sesi kelas yang dapat dipilih member. Maksimal 13 anak per sesi.',
+    description: 'Kelas tenis kelompok untuk anak usia 5/6 tahun ke atas. Admin Volta menentukan jadwal, tempat, dan coach; member hanya mendaftar ke sesi yang diterbitkan. Kuota maksimal 13 anak per sesi.',
+    features: ['Usia Mulai 5 / 6 Tahun', 'Jadwal, Tempat & Coach Ditentukan Admin', 'Durasi 120 Menit (2 Jam Penuh)', 'Kuota Maksimal 13 Anak per Sesi', 'Tarif Rp 200.000 / anak / sesi'],
     bgGradient: 'from-[#0369A1] to-[#0C4A6E]',
     themeColor: '#0369A1',
   },
@@ -583,6 +583,33 @@ export const OFFICIAL_RATE_CARD_PACKAGES = [
   },
 ];
 
+export const BASECAMP_MAX_COACHES = {
+  kosek: 4,
+  emerald: 2,
+  karya: 2,
+};
+
+export const getConfiguredCoachIdsFromSchedule = (scheduleConfig = BASECAMP_SCHEDULE_CONFIG) => {
+  const ids = new Set();
+  for (const locKey of ['kosek', 'karya', 'emerald']) {
+    const dayMap = scheduleConfig?.[locKey]?.daySchedules;
+    if (!dayMap || typeof dayMap !== 'object') continue;
+    for (const dayKey of Object.keys(dayMap)) {
+      const dayRule = dayMap[dayKey];
+      if (!dayRule?.isOpen) continue;
+      const assignments = Array.isArray(dayRule.coachAssignments) ? dayRule.coachAssignments : [];
+      for (const a of assignments) {
+        if (a?.coachId) ids.add(a.coachId);
+      }
+      const coachIds = Array.isArray(dayRule.coachIds) ? dayRule.coachIds : [];
+      for (const cid of coachIds) {
+        if (cid) ids.add(cid);
+      }
+    }
+  }
+  return ids;
+};
+
 export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConfig = null) => {
   let locId = 'kosek';
   const idStr = String(courtOrLocationId || '').toLowerCase();
@@ -598,10 +625,19 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
   const config = activeFullConfig[locId] || BASECAMP_SCHEDULE_CONFIG[locId] || BASECAMP_SCHEDULE_CONFIG.kosek;
 
   if (!date) {
-    return { isOpen: true, locId, locName: config.name, slots: [] };
+    return {
+      isOpen: true,
+      locId,
+      locName: config.name,
+      slots: [],
+      assignedCoachIds: [],
+      coachAssignments: [],
+      coachSlotsMap: {},
+    };
   }
 
-  const dateParts = typeof date === 'string' ? date.split('-').map(Number) : null;
+  const dateStr = typeof date === 'string' ? date.slice(0, 10) : '';
+  const dateParts = dateStr ? dateStr.split('-').map(Number) : null;
   const d = dateParts && dateParts.length === 3
     ? new Date(dateParts[0], dateParts[1] - 1, dateParts[2])
     : new Date(date);
@@ -609,6 +645,52 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
   const dayOfWeek = d.getDay();
   const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
   const dayName = days[dayOfWeek] || '';
+
+  // Prioritas: daySchedules (jadwal per hari Senin..Minggu dengan penugasan coach & jam per coach)
+  const dayRule = config.daySchedules?.[String(dayOfWeek)];
+  if (dayRule) {
+    const coachAssignments = Array.isArray(dayRule.coachAssignments)
+      ? dayRule.coachAssignments.filter((a) => a?.coachId && Array.isArray(a.slots) && a.slots.length > 0)
+      : [];
+    const coachSlotsMap = {};
+    for (const a of coachAssignments) {
+      coachSlotsMap[a.coachId] = Array.from(new Set(a.slots)).sort();
+    }
+    const assignmentSlots = coachAssignments.flatMap((a) => a.slots || []);
+    const daySlots = Array.from(
+      new Set([...(Array.isArray(dayRule.slots) ? dayRule.slots : []), ...assignmentSlots])
+    ).sort();
+    const assignedCoachIds = Array.from(
+      new Set([
+        ...coachAssignments.map((a) => a.coachId),
+        ...(Array.isArray(dayRule.coachIds) ? dayRule.coachIds.filter(Boolean) : []),
+      ])
+    );
+
+    if (!dayRule.isOpen || daySlots.length === 0) {
+      return {
+        isOpen: false,
+        locId,
+        locName: config.name,
+        dayName,
+        slots: [],
+        assignedCoachIds: [],
+        coachAssignments: [],
+        coachSlotsMap: {},
+        closedReason: `Lapangan ${config.name} tidak memiliki jadwal operasional pada hari ${dayName}. ${config.closedDaysText ? `(${config.closedDaysText})` : ''}`,
+      };
+    }
+    return {
+      isOpen: true,
+      locId,
+      locName: config.name,
+      dayName,
+      slots: daySlots,
+      assignedCoachIds,
+      coachAssignments,
+      coachSlotsMap,
+    };
+  }
 
   const matchingSchedules = (config.scheduleDescriptions || []).filter(
     (s) => Array.isArray(s.days) && s.days.includes(dayOfWeek)
@@ -621,6 +703,9 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
       locName: config.name,
       dayName,
       slots: [],
+      assignedCoachIds: [],
+      coachAssignments: [],
+      coachSlotsMap: {},
       closedReason: `Lapangan ${config.name} tidak memiliki jadwal operasional pada hari ${dayName}. ${config.closedDaysText ? `(${config.closedDaysText})` : ''}`,
     };
   }
@@ -628,5 +713,14 @@ export const getBasecampScheduleForDate = (courtOrLocationId, date, overrideConf
   const rawSlots = Array.from(new Set(matchingSchedules.flatMap((s) => s.slots || [])));
   rawSlots.sort();
 
-  return { isOpen: true, locId, locName: config.name, dayName, slots: rawSlots };
+  return {
+    isOpen: true,
+    locId,
+    locName: config.name,
+    dayName,
+    slots: rawSlots,
+    assignedCoachIds: [],
+    coachAssignments: [],
+    coachSlotsMap: {},
+  };
 };

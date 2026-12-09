@@ -281,19 +281,19 @@ export const OFFICIAL_RATE_CARD_PACKAGES = [
     category: 'junior',
     categoryName: 'Junior Class Volta',
     packageType: 'junior_group',
-    allowedCourtTypes: ['basecamp', 'out_basecamp'],
+    allowedCourtTypes: ['basecamp'],
     badge: 'Junior Group (Non-Private)',
     name: 'Junior Class with Coach Volta (Non-Private)',
     price: 200000,
     sessionCount: 1,
-    duration: '120 Menit (08:00 - 10:00 WIB)',
+    duration: '120 Menit',
     targetAge: 'Usia Mulai 5 - 6+ Tahun',
     maxSlots: 13,
-    courtNote: 'The Racket Club (TRC) & Basecamp Polonia Kosek',
+    courtNote: 'Tempat ditentukan Admin Volta per jadwal kelas',
     coachPolicy: 'Pelatih ditentukan langsung oleh Admin Volta (member tidak dapat memilih pelatih).',
-    courtPolicy: 'Kelas kelompok junior di hari Minggu pukul 08:00 - 10:00 pagi di TRC / Basecamp Polonia Kosek. Maksimal 13 anak per sesi. Pelatih ditentukan oleh Admin Volta.',
-    description: 'Kelas tenis kelompok bersama coach Volta khusus anak-anak (mulai 5/6 tahun) setiap hari Minggu jam 08:00 - 10:00 pagi di TRC & Basecamp Kosek. Pelatih ditentukan langsung oleh Admin Volta (member tidak memilih pelatih). Kuota maks. 13 anak, fokus motorik, teknik dasar, dan fun drills.',
-    features: ['Usia Mulai 5 / 6 Tahun', 'Pelatih Ditentukan oleh Admin Volta (Non-Private)', 'Setiap Hari Minggu (08:00 - 10:00 Pagi)', 'Durasi 120 Menit (2 Jam Penuh)', 'Kuota Maksimal 13 Slot Junior', 'Lokasi: The Racket Club (TRC) & Basecamp Kosek', 'Tarif Rp 200.000 / anak / sesi'],
+    courtPolicy: 'Jadwal, tempat, dan coach ditentukan Admin Volta dan diterbitkan sebagai sesi kelas yang dapat dipilih member. Maksimal 13 anak per sesi.',
+    description: 'Kelas tenis kelompok untuk anak usia 5/6 tahun ke atas. Admin Volta menentukan jadwal, tempat, dan coach; member hanya mendaftar ke sesi yang diterbitkan. Kuota maksimal 13 anak per sesi.',
+    features: ['Usia Mulai 5 / 6 Tahun', 'Jadwal, Tempat & Coach Ditentukan Admin', 'Durasi 120 Menit (2 Jam Penuh)', 'Kuota Maksimal 13 Anak per Sesi', 'Tarif Rp 200.000 / anak / sesi'],
     bgGradient: 'from-[#0369A1] to-[#0C4A6E]',
     themeColor: '#0369A1',
   },
@@ -524,40 +524,20 @@ export const reuploadPackageProof = async (packageDocId, { proofUrl, notes = '' 
 
 export const getMemberPendingPackages = async (userId) => {
   if (!userId) return [];
-  try {
-    return await apiRequest('/api/member-packages/my?status=pending_admin');
-  } catch (error) {
-    console.error('Error fetching member pending packages:', error);
-    return [];
-  }
+  return await apiRequest('/api/member-packages/my?status=pending_admin');
 };
 
 export const getMemberActivePackages = async (userId) => {
   if (!userId) return [];
-  try {
-    return await apiRequest('/api/member-packages/my?status=active');
-  } catch (error) {
-    console.error('Error fetching member active packages:', error);
-    return [];
-  }
+  return await apiRequest('/api/member-packages/my?status=active');
 };
 
 export const getAllPendingPackageOrders = async () => {
-  try {
-    return await apiRequest('/api/member-packages?status=pending_admin');
-  } catch (error) {
-    console.error('Error fetching pending package orders for admin:', error);
-    return [];
-  }
+  return await apiRequest('/api/member-packages?status=pending_admin');
 };
 
 export const getAllPackageOrders = async () => {
-  try {
-    return await apiRequest('/api/member-packages');
-  } catch (error) {
-    console.error('Error fetching all package orders for admin:', error);
-    return [];
-  }
+  return await apiRequest('/api/member-packages');
 };
 
 export const simulateInstantPackagePayment = async (packageDocId) => {

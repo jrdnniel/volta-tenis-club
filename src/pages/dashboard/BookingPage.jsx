@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -15,16 +15,25 @@ import { getAllCoaches } from '../../services/memberService';
 import { getCoachSchedule } from '../../services/coachService';
 import { resolveAssetUrl } from '../../config/api';
 import { createBooking, getBookingsByDate } from '../../services/bookingService';
+import { getJuniorGroupSessions } from '../../services/juniorGroupSessionService';
 import {
   VOLTA_BASECAMP_LOCATIONS,
   ALL_BASECAMP_COURTS,
   getBasecampScheduleForDate,
+  isCoachAssignedToSchedule,
+  getCoachAssignmentSlots,
+  isCoachConfiguredForSchedule,
+  isCanonicalHeadCoachName,
   BASECAMP_SCHEDULE_CONFIG,
   fetchBasecampScheduleConfig,
 } from '../../services/courtService';
-import { createNotification } from '../../services/notificationService';
 import { TIME_SLOTS, BOOKING_STATUS } from '../../utils/constants';
 import { isTimeOverlap } from '../../utils/validators';
+import {
+  canFitCourtCapacity,
+  canUseCourtAtVenue,
+  isFullCourtPackage,
+} from '../../../shared/courtCapacity.js';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import Spinner from '../../components/common/Spinner';
 import Avatar from '../../components/common/Avatar';
@@ -44,6 +53,7 @@ import {
   HiBuildingLibrary,
   HiChatBubbleLeftRight,
   HiArrowRight,
+  HiArrowLeft,
   HiUser,
   HiMapPin,
   HiAcademicCap,
@@ -69,7 +79,7 @@ const VA_BANKS = [
       'Buka aplikasi BCA Mobile / myBCA, lalu pilih menu m-Transfer.',
       'Pilih opsi BCA Virtual Account.',
       'Masukkan nomor Virtual Account yang tertera di atas.',
-      'Pastikan nama tujuan transfer adalah VOLTA TENIS dan nominal tagihan sesuai.',
+      'Pastikan nama tujuan transfer adalah VOLTA TENIS dan nominal pembayaran sesuai.',
       'Masukkan PIN m-BCA Anda untuk menyelesaikan pembayaran.',
     ],
     atmSteps: [
@@ -132,10 +142,10 @@ const VA_BANKS = [
     atmSteps: [
       'Masukkan kartu ATM BRI dan PIN Anda.',
       'Pilih menu Transaksi Lain > Pembayaran > Lainnya > BRIVA.',
-      'Masukkan nomor BRIVA, cek nominal tagihan, lalu tekan Ya.',
+      'Masukkan nomor BRIVA, cek nominal pembayaran, lalu tekan Ya.',
     ],
   },
-];
+].filter((bank) => bank.id === 'BCA');
 
 // Daftar Pilihan Lapangan Out Basecamp di Kota Medan & Sekitarnya
 export const OUT_BASECAMP_COURT_OPTIONS = [
@@ -171,7 +181,17 @@ export const AUTO_ADMIN_COACH = {
   isAutoAdmin: true,
 };
 
+const isSlotWithinBookingWindow = (bookingDate, slot, now) => {
+  const slotStartDate = new Date(`${bookingDate}T${slot}:00`);
+  return (
+    !Number.isNaN(slotStartDate.getTime()) &&
+    slotStartDate.getTime() - now >= 5 * 60 * 60 * 1000
+  );
+};
+
 const BookingPage = () => {
+  const demoPaymentsEnabled =
+    import.meta.env.DEV && import.meta.env.VITE_ALLOW_SIMULATED_PAYMENTS === 'true';
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { userProfile, currentUser, fetchUserProfile } = useAuth();
@@ -193,6 +213,14 @@ const BookingPage = () => {
   // State Step Pemesanan Paket (Order View) - Dibagi per kategori section (Basecamp, Out Basecamp, Junior)
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedPackage, setSelectedPackage] = useState(null);
+  const paymentSectionRef = useRef(null);
+
+  const handleSelectOrderPackage = (pkg) => {
+    setSelectedPackage(pkg);
+    requestAnimationFrame(() => {
+      paymentSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
   const [selectedBank, setSelectedBank] = useState('BCA');
   const [proofUrl, setProofUrl] = useState('');
   const [proofFileName, setProofFileName] = useState('');
@@ -204,20 +232,40 @@ const BookingPage = () => {
   const [openStepTab, setOpenStepTab] = useState('mbanking');
   const [successReceipt, setSuccessReceipt] = useState(null);
   const [refreshingStatus, setRefreshingStatus] = useState(false);
+  const datePickerRef = useRef(null);
+  const [bookingClock, setBookingClock] = useState(() => Date.now());
+
+  useEffect(() => {
+    const refreshClock = () => setBookingClock(Date.now());
+    const timerId = window.setInterval(refreshClock, 30_000);
+    window.addEventListener('focus', refreshClock);
+    document.addEventListener('visibilitychange', refreshClock);
+    return () => {
+      window.clearInterval(timerId);
+      window.removeEventListener('focus', refreshClock);
+      document.removeEventListener('visibilitychange', refreshClock);
+    };
+  }, []);
 
   // State Penjadwalan Latihan (Schedule View)
   // Sistem Baru: Pelatih dipilih saat menentukan jadwal sesi latihan (setelah pembayaran paket aktif)
   const [selectedActivePackage, setSelectedActivePackage] = useState(null);
-  const [selectedCoachForSession, setSelectedCoachForSession] = useState(AUTO_ADMIN_COACH);
+  const [scheduleStep, setScheduleStep] = useState(1);
+  const scheduleFormRef = useRef(null);
+  const [selectedCoachForSession, setSelectedCoachForSession] = useState(null);
+  const [juniorGroupSessions, setJuniorGroupSessions] = useState([]);
+  const [selectedJuniorGroupSessionId, setSelectedJuniorGroupSessionId] = useState('');
+  const [loadingJuniorGroupSessions, setLoadingJuniorGroupSessions] = useState(false);
+  const [juniorGroupScheduleError, setJuniorGroupScheduleError] = useState('');
   const [bookingDate, setBookingDate] = useState(format(addDays(new Date(), 1), 'yyyy-MM-dd'));
-  const [selectedSlot, setSelectedSlot] = useState('08:00');
+  const [selectedSlot, setSelectedSlot] = useState('');
   const [memberNotes, setMemberNotes] = useState('');
   // Modal Rekomendasi Pelatih Lain saat Jam yang Diinginkan Bentrok / Sibuk
   const [alternativeModal, setAlternativeModal] = useState(null);
 
   // State Pilihan Lapangan oleh Member: 'basecamp' (3 tempat, 4 court) vs 'out_basecamp' (lokasi sendiri)
-  const [selectedCourtType, setSelectedCourtType] = useState('basecamp');
-  const [selectedBasecampCourt, setSelectedBasecampCourt] = useState(ALL_BASECAMP_COURTS[0]);
+  const [selectedCourtType, setSelectedCourtType] = useState('');
+  const [selectedBasecampCourt, setSelectedBasecampCourt] = useState(null);
   const [outBasecampName, setOutBasecampName] = useState('');
   const [customOutBasecampName, setCustomOutBasecampName] = useState('');
   const [outBasecampAddress, setOutBasecampAddress] = useState('');
@@ -261,6 +309,44 @@ const BookingPage = () => {
     selectedActivePackage?.packageType === 'junior_group' ||
     selectedActivePackage?.packageId === 'rc_junior_group' ||
     selectedActivePackage?.category === 'junior_group';
+  const isJuniorGroupOrderPackage =
+    selectedPackage?.packageType === 'junior_group' ||
+    selectedPackage?.id === 'rc_junior_group';
+  const shouldLoadJuniorGroupSessions =
+    isJuniorGroupPackage || isJuniorGroupOrderPackage;
+
+  useEffect(() => {
+    if (!shouldLoadJuniorGroupSessions) {
+      setJuniorGroupSessions([]);
+      setSelectedJuniorGroupSessionId('');
+      return;
+    }
+
+    let active = true;
+    const loadSessions = async (showLoading) => {
+      if (showLoading) setLoadingJuniorGroupSessions(true);
+      try {
+        const sessions = await getJuniorGroupSessions();
+        if (active) {
+          setJuniorGroupSessions(Array.isArray(sessions) ? sessions : []);
+          setJuniorGroupScheduleError('');
+        }
+      } catch (err) {
+        if (active) {
+          setJuniorGroupScheduleError(err.message || 'Gagal memuat jadwal kelas Junior Group.');
+        }
+      } finally {
+        if (active && showLoading) setLoadingJuniorGroupSessions(false);
+      }
+    };
+    loadSessions(true);
+    const refreshTimer = window.setInterval(() => loadSessions(false), 30_000);
+
+    return () => {
+      active = false;
+      window.clearInterval(refreshTimer);
+    };
+  }, [shouldLoadJuniorGroupSessions]);
 
   const HEAD_COACH_ABDI_DEFAULT = {
     id: 'coach_abdi_head',
@@ -290,57 +376,168 @@ const BookingPage = () => {
     } else if (isOutBasecampOnlyPackage) {
       setSelectedCourtType('out_basecamp');
     } else if (selectedCourtType === 'member_court') {
-      setSelectedCourtType('basecamp');
+      setSelectedCourtType('');
     }
   }, [isHeadCoachPrivate, isHeadCoachPerf, isOutBasecampOnlyPackage]);
 
   useEffect(() => {
     if (isHeadCoachPackage) {
-      const dbAbdi = coaches.find((c) =>
-        (c.name || c.displayName || '').toLowerCase().includes('abdi')
-      );
+      const dbAbdi = coaches.find((coach) => {
+        return isCanonicalHeadCoachName(coach.displayName || coach.name);
+      });
       setSelectedCoachForSession(dbAbdi || HEAD_COACH_ABDI_DEFAULT);
     } else if (isJuniorGroupPackage) {
       setSelectedCoachForSession(AUTO_ADMIN_COACH);
+    } else if (isCanonicalHeadCoachName(selectedCoachForSession?.displayName || selectedCoachForSession?.name)) {
+      setSelectedCoachForSession(AUTO_ADMIN_COACH);
     }
-  }, [isHeadCoachPackage, isJuniorGroupPackage, selectedActivePackage, coaches]);
+  }, [isHeadCoachPackage, isJuniorGroupPackage, selectedActivePackage, coaches, selectedCoachForSession]);
 
   // Jadwal Operasional Resmi Admin Volta untuk Lapangan Basecamp (Sinkron Firestore)
   const [basecampConfig, setBasecampConfig] = useState(BASECAMP_SCHEDULE_CONFIG);
 
   useEffect(() => {
-    fetchBasecampScheduleConfig()
+    fetchBasecampScheduleConfig(true)
       .then((cfg) => {
         if (cfg) setBasecampConfig(cfg);
       })
       .catch((err) => console.warn('Gagal memuat jadwal basecamp:', err));
   }, []);
 
-  const activeBasecampSchedule = selectedCourtType === 'basecamp'
-    ? getBasecampScheduleForDate(selectedBasecampCourt?.locationId || selectedBasecampCourt?.id, bookingDate, basecampConfig)
-    : null;
+  const activeBasecampSchedule =
+    selectedCourtType === 'basecamp' && selectedBasecampCourt
+      ? getBasecampScheduleForDate(
+          selectedBasecampCourt.locationId || selectedBasecampCourt.id,
+          bookingDate,
+          basecampConfig
+        )
+      : null;
 
-  const currentAvailableSlots = selectedCourtType === 'basecamp'
-    ? (activeBasecampSchedule?.slots || [])
-    : TIME_SLOTS;
+  const isCoachAllowedAtBasecampOnDate = (() => {
+    if (
+      selectedCourtType !== 'basecamp' ||
+      !selectedCoachForSession ||
+      selectedCoachForSession.id === 'auto_by_admin'
+    ) {
+      return true;
+    }
+    return isCoachAssignedToSchedule(activeBasecampSchedule, selectedCoachForSession);
+  })();
 
-  // Auto-sync selectedSlot saat tanggal atau lapangan basecamp berganti
+  // Filter Coach yang tersedia pada Page 3 (berdasarkan Operasional Basecamp, hari, dan jam terpilih)
+  const availableCoachesForSelection = (() => {
+    if (selectedCourtType === 'basecamp' && selectedBasecampCourt) {
+      if (!activeBasecampSchedule?.isOpen) return [];
+      return coaches.filter((c) => {
+        if (isCanonicalHeadCoachName(c.displayName || c.name)) return false;
+        if (!isCoachAssignedToSchedule(activeBasecampSchedule, c)) return false;
+        const assignedSlots = getCoachAssignmentSlots(activeBasecampSchedule, c);
+        if (selectedSlot && assignedSlots.length > 0) {
+          return assignedSlots.includes(selectedSlot);
+        }
+        return true;
+      });
+    }
+    // Untuk Out Basecamp / pilihan sendiri: coach harus sudah disediakan Admin di Operasional Basecamp.
+    return coaches.filter(
+      (coach) =>
+        !isCanonicalHeadCoachName(coach.displayName || coach.name) &&
+        isCoachConfiguredForSchedule(basecampConfig, coach)
+    );
+  })();
+
+  const currentAvailableSlots = (() => {
+    if (selectedCourtType !== 'basecamp') return TIME_SLOTS;
+    if (!activeBasecampSchedule?.isOpen) return [];
+    return activeBasecampSchedule.slots || [];
+  })();
+  const visibleJuniorGroupSessions = juniorGroupSessions.filter((session) =>
+    isSlotWithinBookingWindow(session.date, session.startTime, bookingClock)
+  );
+  const selectedJuniorGroupSession = juniorGroupSessions.find(
+    (session) => session.id === selectedJuniorGroupSessionId
+  );
+
+  const visibleAvailableSlots =
+    userProfile?.role === 'admin'
+      ? currentAvailableSlots
+      : currentAvailableSlots.filter((slot) =>
+          isSlotWithinBookingWindow(bookingDate, slot, bookingClock)
+        );
+
+  // Reset selectedSlot if it is no longer available for the selected date, court, or booking window.
   useEffect(() => {
     if (selectedCourtType === 'basecamp') {
-      if (currentAvailableSlots.length > 0) {
-        if (!selectedSlot || !currentAvailableSlots.includes(selectedSlot)) {
-          setSelectedSlot(currentAvailableSlots[0]);
-        }
-      } else {
+      if (selectedSlot && !currentAvailableSlots.includes(selectedSlot)) {
         setSelectedSlot('');
       }
     }
-  }, [currentAvailableSlots, selectedCourtType, bookingDate, selectedBasecampCourt]);
+    if (
+      selectedSlot &&
+      userProfile?.role !== 'admin' &&
+      !isSlotWithinBookingWindow(bookingDate, selectedSlot, bookingClock)
+    ) {
+      setSelectedSlot('');
+    }
+  }, [
+    currentAvailableSlots,
+    selectedCourtType,
+    bookingDate,
+    selectedBasecampCourt,
+    selectedSlot,
+    bookingClock,
+    userProfile?.role,
+  ]);
 
   const [existingBookingsOnDate, setExistingBookingsOnDate] = useState([]);
   const [scheduleLoading, setScheduleLoading] = useState(false);
   const [scheduleSuccessMsg, setScheduleSuccessMsg] = useState('');
   const [scheduleErrorMsg, setScheduleErrorMsg] = useState('');
+
+  const goToScheduleStep = (nextStep) => {
+    setScheduleErrorMsg('');
+    if (nextStep > 1) {
+      if (!selectedCourtType) {
+        setScheduleErrorMsg(
+          'Silakan pilih jenis lapangan terlebih dahulu (Lapangan Basecamp Volta atau Out Basecamp).'
+        );
+        return;
+      }
+      if (selectedCourtType === 'basecamp' && !selectedBasecampCourt) {
+        setScheduleErrorMsg('Silakan pilih salah satu lapangan Basecamp terlebih dahulu.');
+        return;
+      }
+      if (selectedCourtType === 'out_basecamp' || selectedCourtType === 'member_court') {
+        const finalOutName =
+          outBasecampName === 'Lainnya' ? customOutBasecampName.trim() : outBasecampName.trim();
+        if (!finalOutName) {
+          setScheduleErrorMsg(
+            'Silakan pilih atau isi nama lokasi lapangan terlebih dahulu sebelum memilih pelatih.'
+          );
+          return;
+        }
+      }
+    }
+    if (nextStep > 2) {
+      if (!bookingDate || !selectedSlot) {
+        setScheduleErrorMsg(
+          'Silakan pilih tanggal dan jam sesi latihan terlebih dahulu sebelum memilih pelatih.'
+        );
+        return;
+      }
+      if (selectedCourtType === 'basecamp' && !activeBasecampSchedule?.isOpen) {
+        setScheduleErrorMsg(
+          activeBasecampSchedule?.closedReason ||
+            'Lapangan Basecamp tidak beroperasi pada tanggal yang dipilih. Silakan pilih tanggal lain.'
+        );
+        return;
+      }
+    }
+    setScheduleStep(nextStep);
+    requestAnimationFrame(() => {
+      scheduleFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   // 16-digit Virtual Account Generator
   const generateVaNumber = useCallback((bankId, userId) => {
@@ -377,20 +574,20 @@ const BookingPage = () => {
       setPendingPackages(userPendingPkgs);
       setCoaches(allCoachesData);
 
-      // Tentukan paket yang dipilih di awal untuk Order Flow
+      // Hanya pilih paket/coach awal jika berasal dari query URL (?packageId / ?coachId)
       const matchedPkg = preselectedPackageId
-        ? packagesToUse.find((p) => p.id === preselectedPackageId) || packagesToUse[0]
-        : packagesToUse[0];
+        ? packagesToUse.find((p) => p.id === preselectedPackageId) || null
+        : null;
       setSelectedPackage(matchedPkg);
       if (matchedPkg && preselectedPackageId && matchedPkg.category) {
         setSelectedCategory(matchedPkg.category);
       }
 
-      if (allCoachesData.length > 0) {
-        const matchedCoach = preselectedCoachId
-          ? allCoachesData.find((c) => c.id === preselectedCoachId || c.uid === preselectedCoachId) || allCoachesData[0]
-          : allCoachesData[0];
-        setSelectedCoachForSession(matchedCoach);
+      if (preselectedCoachId && allCoachesData.length > 0) {
+        const matchedCoach = allCoachesData.find(
+          (c) => c.id === preselectedCoachId || c.uid === preselectedCoachId
+        );
+        if (matchedCoach) setSelectedCoachForSession(matchedCoach);
       } else {
         setSelectedCoachForSession(AUTO_ADMIN_COACH);
       }
@@ -470,14 +667,22 @@ const BookingPage = () => {
 
   useEffect(() => {
     const coachId = selectedCoachForSession?.id || selectedCoachForSession?.uid;
-    if (!coachId || coachId === 'auto_by_admin') {
+    if (selectedCourtType === 'basecamp' || !coachId || coachId === 'auto_by_admin') {
       setSelectedCoachSchedules([]);
       return;
     }
+    let active = true;
     getCoachSchedule(coachId)
-      .then((rows) => setSelectedCoachSchedules(Array.isArray(rows) ? rows : []))
-      .catch(() => setSelectedCoachSchedules([]));
-  }, [selectedCoachForSession]);
+      .then((rows) => {
+        if (active) setSelectedCoachSchedules(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        if (active) setSelectedCoachSchedules([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedCoachForSession, selectedCourtType]);
 
   // Helper slot waktu & jeda perjalanan
   const toMinutes = (hhmm = '00:00') => {
@@ -516,8 +721,8 @@ const BookingPage = () => {
    * Cek status ketersediaan jam latihan (Anti-Bentrok Pelatih & Kapasitas Lapangan).
    * Aturan Resmi Volta:
    * 1. Pelatih hanya bisa mengajar 1 sesi pada jam yang sama (anti tumpang-tindih pelatih).
-   * 2. Lapangan Basecamp (Kosek Court 1 & 2, Emerald, Karya):
-   *    1 lapangan bisa dipakai maksimal oleh 2 coach berbeda dan 2 member berbeda secara bersamaan (kapasitas 2 sesi).
+   * 2. Paket 2 Players 1 Coach, 2 Players 2 Coaches, dan 3 Players 2 Coaches memakai satu lapangan penuh.
+   *    Paket lain tetap dapat berbagi lapangan dengan satu sesi lain.
    * 3. Sesi Berurutan Pelatih yang Sama (Consecutive Sessions):
    *    Jika Member A latihan jam 15.00-17.00 bersama Coach X di Lapangan Kosek, lalu Member B ingin latihan
    *    jam 17.00-18.00 bersama Coach X: SISTEM MENGIZINKAN ("tidak sibuk") JIKA LAPANGANNYA SAMA.
@@ -532,7 +737,7 @@ const BookingPage = () => {
     // 0. Aturan H-5 Jam Pemesanan Mandiri
     const slotStartDate = new Date(`${bookingDate}T${slot}:00`);
     if (!Number.isNaN(slotStartDate.getTime())) {
-      const hoursLeft = (slotStartDate.getTime() - Date.now()) / (3600 * 1000);
+      const hoursLeft = (slotStartDate.getTime() - bookingClock) / (3600 * 1000);
       if (hoursLeft < 5) {
         return {
           available: false,
@@ -567,7 +772,8 @@ const BookingPage = () => {
 
     // 1. Cek Ketersediaan Mingguan Pelatih & Bentrok Pelatih + Jeda 1 Jam Out Basecamp
     if (coachIdToWatch && coachIdToWatch !== 'auto_by_admin') {
-      if (selectedCoachSchedules.length > 0) {
+      // Basecamp assignments are finalized by Admin in the operational schedule.
+      if (selectedCourtType !== 'basecamp' && selectedCoachSchedules.length > 0) {
         const dayNum = new Date(`${bookingDate}T12:00:00`).getDay();
         const isCoachOpen = selectedCoachSchedules.some(
           (s) => Number(s.dayOfWeek) === dayNum && s.isAvailable && s.startTime <= slot && s.endTime >= endTime
@@ -665,16 +871,18 @@ const BookingPage = () => {
     // 2b. Cek Kapasitas Lapangan & Lokasi Basecamp (Kosek max 4, Karya max 2, Emerald max 2)
     if (selectedCourtType === 'basecamp' && selectedBasecampCourt?.id) {
       const courtBookings = allBookingsOnDate.filter((b) => {
-        if (b.courtId !== selectedBasecampCourt.id) return false;
+        if (!selectedBasecampCourt?.id || b.courtId !== selectedBasecampCourt.id) return false;
         return isTimeOverlap(slot, endTime, b.startTime, b.endTime);
       });
 
-      if (courtBookings.length >= 2) {
+      if (!canFitCourtCapacity(courtBookings, selectedActivePackage)) {
         return {
           available: false,
-          reason: 'Kapasitas Lapangan Penuh (Maksimal 2/2 Sesi Terisi)',
-          badgeText: 'Penuh (2/2)',
-          courtSessionsCount: 2,
+          reason: isFullCourtPackage(selectedActivePackage)
+            ? 'Paket ini memerlukan satu lapangan penuh dan tidak dapat berbagi slot dengan booking lain.'
+            : 'Lapangan sudah terisi penuh oleh booking lain pada jam ini.',
+          badgeText: 'Lapangan Penuh',
+          courtSessionsCount: courtBookings.length,
           isShared: false,
         };
       }
@@ -700,8 +908,8 @@ const BookingPage = () => {
       if (courtBookings.length === 1) {
         return {
           available: true,
-          reason: 'Tersedia (1/2 Sesi Terisi - Lapangan Bersama)',
-          badgeText: '1/2 Sesi Tersedia',
+          reason: 'Satu sesi sudah terisi; satu sesi tambahan masih tersedia di lapangan bersama.',
+          badgeText: '1 Terisi · Masih Tersedia',
           courtSessionsCount: 1,
           isShared: true,
         };
@@ -709,17 +917,43 @@ const BookingPage = () => {
 
       return {
         available: true,
-        reason: 'Tersedia (Lapangan Kosong)',
+        reason: isFullCourtPackage(selectedActivePackage)
+          ? 'Tersedia; paket ini menggunakan satu lapangan penuh.'
+          : 'Tersedia (Lapangan Kosong)',
         badgeText: 'Tersedia',
         courtSessionsCount: 0,
         isShared: false,
       };
     }
 
-    // 3. Jika Lapangan Out Basecamp: Lokasi ditentukan member sendiri
+    // 3. Cek kapasitas lokasi Out Basecamp atau lapangan pilihan member
+    const externalCourtBookings = allBookingsOnDate.filter((b) => {
+      const bookingCourtType = b.courtType ||
+        (b.courtId === 'out_basecamp' || b.courtId === 'member_court' ? b.courtId : 'basecamp');
+      return (
+        (bookingCourtType === 'out_basecamp' || bookingCourtType === 'member_court') &&
+        (b.courtName || '').trim().toLowerCase() === currentCourtName.trim().toLowerCase() &&
+        isTimeOverlap(slot, endTime, b.startTime, b.endTime)
+      );
+    });
+    const requestedFullCourt = isFullCourtPackage(selectedActivePackage);
+    if (!canUseCourtAtVenue(externalCourtBookings, selectedActivePackage)) {
+      return {
+        available: false,
+        reason: requestedFullCourt
+          ? 'Paket ini memerlukan satu lapangan penuh dan tidak dapat berbagi slot dengan booking lain.'
+          : 'Lapangan di lokasi ini sedang digunakan oleh paket yang memerlukan satu lapangan penuh.',
+        badgeText: 'Lapangan Penuh',
+        courtSessionsCount: externalCourtBookings.length,
+        isShared: false,
+      };
+    }
+
     return {
       available: true,
-      reason: 'Tersedia di Lokasi Pilihan Anda',
+      reason: requestedFullCourt
+        ? 'Tersedia; paket ini menggunakan satu lapangan penuh.'
+        : 'Tersedia di Lokasi Pilihan Anda',
       badgeText: 'Tersedia',
       courtSessionsCount: 0,
       isShared: false,
@@ -735,7 +969,7 @@ const BookingPage = () => {
    * Dipakai ketika pelatih yang dipilih sibuk tetapi member tetap ingin main di jam tersebut.
    */
   const getAvailableAlternativeCoaches = (targetSlot) => {
-    if (!targetSlot || !bookingDate) return [];
+    if (!targetSlot || !bookingDate || isHeadCoachPackage) return [];
     const targetEndTime = calculateEndTime(targetSlot);
     const currentCoachId = selectedCoachForSession?.id || selectedCoachForSession?.uid;
 
@@ -754,6 +988,7 @@ const BookingPage = () => {
       const cId = coach.id || coach.uid;
       // Jangan tampilkan coach yang sedang aktif dipilih
       if (cId === currentCoachId) return false;
+      if (isCanonicalHeadCoachName(coach.displayName || coach.name)) return false;
 
       // 1. Cek bentrok jadwal langsung di jam tersebut
       const hasConflict = allBookingsOnDate.some((b) => {
@@ -795,11 +1030,11 @@ const BookingPage = () => {
 
     return ALL_BASECAMP_COURTS.filter((court) => {
       if (court.id === currentCourtId) return false;
-      const count = allBookingsOnDate.filter((b) => {
+      const courtBookings = allBookingsOnDate.filter((b) => {
         if (b.courtId !== court.id) return false;
         return isTimeOverlap(targetSlot, targetEndTime, b.startTime, b.endTime);
-      }).length;
-      return count < 2;
+      });
+      return canFitCourtCapacity(courtBookings, selectedActivePackage);
     });
   };
 
@@ -936,6 +1171,86 @@ const BookingPage = () => {
   // =========================================================================
   // HANDLER: MENJADWALKAN SESI LATIHAN DARI PAKET AKTIF (SCHEDULE VIEW)
   // =========================================================================
+  const handleJuniorGroupEnrollment = async () => {
+    const selectedSession = juniorGroupSessions.find(
+      (session) => session.id === selectedJuniorGroupSessionId
+    );
+    if (!selectedSession) {
+      setScheduleErrorMsg('Pilih salah satu jadwal kelas Junior Group yang disediakan Admin.');
+      return;
+    }
+    if (selectedSession.reservedCount >= selectedSession.capacity) {
+      setScheduleErrorMsg('Kuota kelas ini sudah penuh. Silakan pilih jadwal kelas lain.');
+      return;
+    }
+    if (!isSlotWithinBookingWindow(selectedSession.date, selectedSession.startTime, Date.now())) {
+      setScheduleErrorMsg('Pemesanan kelas harus dilakukan minimal 5 jam sebelum sesi dimulai.');
+      return;
+    }
+
+    setScheduleLoading(true);
+    try {
+      const uid = userProfile?.uid || currentUser?.uid;
+      const bookingData = {
+        userId: uid,
+        userName: userProfile?.displayName || currentUser?.displayName || 'Member Volta',
+        userPhone: userProfile?.phoneNumber || userProfile?.phone || '',
+        packageDocId: selectedActivePackage.id,
+        packageId: selectedActivePackage.packageId,
+        packageName: selectedActivePackage.packageName,
+        juniorGroupSessionId: selectedSession.id,
+        coachId: selectedSession.coachId,
+        coachName: selectedSession.coachName,
+        date: selectedSession.date,
+        startTime: selectedSession.startTime,
+        endTime: selectedSession.endTime,
+        notes: memberNotes.trim(),
+        trainingLevel: selectedActivePackage.packageName,
+        courtType: 'basecamp',
+        courtId: '',
+        courtName: selectedSession.venueName,
+        courtLocation: selectedSession.venueName,
+        courtAddress: selectedSession.venueName,
+        environment: 'outdoor',
+        isIndoor: false,
+        rainPolicy: 'Kelas Junior Group berdurasi 120 menit; jadwal dan tempat ditetapkan Admin.',
+        courtStatus: 'assigned',
+        paymentStatus: 'paid',
+        paymentMethod: 'va_bank',
+        paymentBank: selectedActivePackage.paymentBank || 'BCA',
+        paidAmount: selectedActivePackage.paidAmount || selectedActivePackage.packagePrice,
+        paidAt: selectedActivePackage.paidAt || new Date().toISOString(),
+      };
+
+      await createBooking(bookingData);
+      setScheduleSuccessMsg(
+        `Anda berhasil mendaftar kelas Junior Group bersama ${selectedSession.coachName} di ${selectedSession.venueName}, ${formatDate(selectedSession.date)} pukul ${selectedSession.startTime}–${selectedSession.endTime}.`
+      );
+      setSelectedJuniorGroupSessionId('');
+
+      const updatedPackages = await getMemberActivePackages(uid);
+      setActivePackages(updatedPackages);
+      setSelectedActivePackage(
+        updatedPackages.find((pkg) => pkg.id === selectedActivePackage.id) || updatedPackages[0] || null
+      );
+      setJuniorGroupSessions(await getJuniorGroupSessions());
+
+      setTimeout(() => {
+        navigate('/dashboard/my-bookings');
+      }, 2500);
+    } catch (err) {
+      console.error('Gagal mendaftar kelas Junior Group:', err);
+      setScheduleErrorMsg(err.message || 'Gagal mendaftar kelas Junior Group.');
+      try {
+        setJuniorGroupSessions(await getJuniorGroupSessions());
+      } catch (refreshError) {
+        console.error('Gagal memperbarui kuota kelas Junior Group:', refreshError);
+      }
+    } finally {
+      setScheduleLoading(false);
+    }
+  };
+
   const handleScheduleSession = async (e) => {
     e.preventDefault();
     setScheduleErrorMsg('');
@@ -948,6 +1263,11 @@ const BookingPage = () => {
 
     if ((selectedActivePackage.remainingSessions ?? 1) <= 0) {
       setScheduleErrorMsg('Kuota sesi pada paket ini telah habis. Silakan beli paket baru.');
+      return;
+    }
+
+    if (isJuniorGroupPackage) {
+      await handleJuniorGroupEnrollment();
       return;
     }
 
@@ -1100,18 +1420,10 @@ const BookingPage = () => {
       // Buat booking di MySQL (pengurangan 1 kuota sesi paket dilakukan atomik di backend)
       await createBooking(bookingData);
 
-      // Notifikasi real-time untuk Admin
-      await createNotification({
-        title: 'Jadwal Sesi Latihan Baru Terkonfirmasi',
-        message: `${userName} telah menjadwalkan sesi latihan bersama Coach ${chosenCoachName} di ${courtNameChosen} (${selectedCourtType === 'basecamp' ? 'Basecamp Volta' : 'Out Basecamp'}) pada tanggal ${formatDate(bookingDate)} jam ${selectedSlot} - ${endTime}.`,
-        type: 'booking_new',
-        targetRole: 'admin',
-        metadata: { link: '/dashboard/all-bookings' },
-      });
-
       setScheduleSuccessMsg(
         `Sesi latihan bersama Coach ${chosenCoachName} di ${courtNameChosen} berhasil dijadwalkan untuk ${formatDate(bookingDate)}, pukul ${selectedSlot} - ${endTime}.`
       );
+      setScheduleStep(1);
 
       // Refresh paket aktif
       const updatedPkgs = await getMemberActivePackages(uid);
@@ -1182,15 +1494,15 @@ const BookingPage = () => {
       title: 'Coaching Out Basecamp',
       subtitle: 'The Racket Club (TRC) & Lapangan Luar Pilihan Member (Coach hadir langsung ke lokasi Anda)',
       badge: 'Out Basecamp',
-      badgeClass: 'bg-purple-50 text-purple-800 border-purple-200',
+      badgeClass: 'bg-[#F6EDE7] text-[#5C412B] border-[#E0C8B8]',
       packages: rateCardPackages.filter((p) => p.category === 'out_basecamp'),
     },
     {
       id: 'junior',
       title: 'Junior',
-      subtitle: 'Kelas Tenis Anak Usia 5 / 6+ Tahun (Group Minggu 08:00 - 10:00 & Private 1 on 1 Fleksibel)',
+      subtitle: 'Kelas tenis anak usia 5/6+ tahun. Jadwal Junior Group ditentukan Admin; Junior Private 1-on-1 fleksibel.',
       badge: 'Junior Class',
-      badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
+      badgeClass: 'bg-[#F4F2EC] text-[#181A18] border-[rgba(24,26,24,0.12)]',
       packages: rateCardPackages.filter((p) => p.category === 'junior'),
     },
     ...(extraPackages.length > 0
@@ -1200,7 +1512,7 @@ const BookingPage = () => {
             title: 'Paket Pelatihan Lainnya',
             subtitle: 'Paket resmi tambahan yang dikonfigurasi langsung oleh Admin Volta Tenis Club',
             badge: 'Paket Tambahan',
-            badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+            badgeClass: 'bg-[#FDF8EB] text-[#7C5314] border-[#E5CFA0]',
             packages: extraPackages,
           },
         ]
@@ -1213,25 +1525,23 @@ const BookingPage = () => {
       : packageCategorySections.filter((c) => c.id === selectedCategory);
 
   return (
-    <div className="space-y-8 max-w-6xl mx-auto pb-16 font-sans">
-      {/* ========================================================
-          HEADER HALAMAN SERAGAM
-          ======================================================== */}
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+    <div className="space-y-6 max-w-6xl mx-auto pb-16 font-sans">
+      {/* HEADER HALAMAN */}
+      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 pb-4 border-b border-[rgba(24,26,24,0.09)]">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          <h1 className="font-serif text-3xl font-normal text-[#181A18] tracking-tight">
             {viewMode === 'schedule'
               ? 'Jadwalkan Sesi Latihan'
               : viewMode === 'pending'
-              ? 'Admin Sedang Meninjau Pembayaran Anda'
+              ? 'Menunggu Verifikasi Pembayaran'
               : 'Pesan Paket & Sesi Pelatihan'}
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
+          <p className="text-sm text-[#525652] mt-1 max-w-2xl leading-relaxed">
             {viewMode === 'schedule'
-              ? 'Pembayaran paket Anda telah dikonfirmasi lunas oleh Admin. Tentukan sendiri tanggal dan jam sesi latihan Anda bersama coach pilihan (bebas bentrok).'
+              ? 'Pembayaran paket Anda telah dikonfirmasi lunas oleh Admin. Tentukan tanggal, lapangan, jam sesi, dan pelatih.'
               : viewMode === 'pending'
-              ? 'Admin sedang meninjau pembayaran Anda. Begitu pembayaran diverifikasi lunas oleh Admin, form jadwal sesi latihan akan langsung muncul untuk Anda atur sendiri.'
-              : 'Sesuai ketentuan klub, pilih paket pada Rate Card resmi dan selesaikan pembayaran terlebih dahulu untuk dapat menentukan jadwal sesi latihan bersama coach pilihan Anda.'}
+              ? 'Admin sedang meninjau pembayaran Anda. Setelah terverifikasi lunas, formulir penjadwalan sesi latihan akan langsung tersedia.'
+              : 'Pilih paket pada Rate Card resmi dan selesaikan pembayaran Virtual Account sebelum menjadwalkan sesi latihan.'}
           </p>
         </div>
 
@@ -1244,10 +1554,10 @@ const BookingPage = () => {
                 setScheduleSuccessMsg('');
                 setScheduleErrorMsg('');
               }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-emerald-800 text-white hover:bg-emerald-900 transition-all shadow-xs"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-medium bg-[#163D2B] text-white hover:bg-[#112F21] transition-colors tabular-nums"
             >
               <HiCalendarDays className="w-4 h-4" />
-              <span>Jadwalkan Kuota Aktif ({activePackages.reduce((acc, p) => acc + (p.remainingSessions ?? 1), 0)} Sesi)</span>
+              <span>Jadwalkan Kuota Aktif ({activePackages.reduce((acc, p) => acc + (p.remainingSessions ?? 1), 0)} sesi)</span>
             </button>
           )}
 
@@ -1258,7 +1568,7 @@ const BookingPage = () => {
                 setScheduleSuccessMsg('');
                 setScheduleErrorMsg('');
               }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-50 transition-all shadow-xs"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white text-[#163D2B] border border-[rgba(24,26,24,0.16)] hover:bg-[#F4F2EC] transition-colors"
             >
               <HiPlus className="w-4 h-4" />
               <span>Beli Paket Baru</span>
@@ -1267,19 +1577,19 @@ const BookingPage = () => {
         </div>
       </div>
 
-      {/* ========================================================
-          INFO BANNER ALUR RESMI KLUB
-          ======================================================== */}
-      <div className="p-4 bg-emerald-50 border border-emerald-200/80 rounded-2xl flex items-start gap-3">
-        <HiInformationCircle className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-        <div className="text-xs text-emerald-950 leading-relaxed">
-          <p className="font-bold">Ketentuan & Alur Pemesanan Resmi Volta Tenis Club</p>
-          <p className="text-emerald-800 mt-0.5">
-            <strong>1.</strong> Pilih paket pada Rate Card resmi &bull;{' '}
-            <strong>2.</strong> Pilih Coach yang Anda inginkan &bull;{' '}
-            <strong>3.</strong> Selesaikan pembayaran via Virtual Account Bank &bull;{' '}
-            <strong>4.</strong> <strong>Admin mengonfirmasi pembayaran lunas</strong> &bull;{' '}
-            <strong>5.</strong> <strong>Form jadwal sesi latihan langsung muncul untuk diatur sendiri oleh member</strong> (selama jadwal coach tidak bentrok).
+      {/* INFO BANNER ALUR RESMI KLUB */}
+      <div className="p-4 bg-[#EEF4F0] border border-[#BDD3C5] rounded-xl flex items-start gap-3">
+        <HiInformationCircle className="w-5 h-5 text-[#163D2B] shrink-0 mt-0.5" />
+        <div className="text-xs text-[#181A18] leading-relaxed">
+          <p className="font-medium">Alur Pemesanan Resmi Volta Tenis Club</p>
+          <p className="text-[#525652] mt-0.5">
+            <strong>1.</strong> Pilih paket pada Rate Card resmi &middot;{' '}
+            <strong>2.</strong> Selesaikan pembayaran via Virtual Account Bank &middot;{' '}
+            <strong>3.</strong> Admin memverifikasi pelunasan &middot;{' '}
+            <strong>4.</strong>{' '}
+            {(viewMode === 'schedule' ? isJuniorGroupPackage : isJuniorGroupOrderPackage)
+              ? 'Member memilih sesi Junior Group yang diterbitkan Admin setelah paket aktif.'
+              : 'Member mengatur lapangan, jadwal sesi, dan pelatih secara mandiri.'}
           </p>
         </div>
       </div>
@@ -1287,17 +1597,17 @@ const BookingPage = () => {
       {/* VIEW MODE C: MENUNGGU KONFIRMASI ADMIN */}
       {viewMode === 'pending' && pendingPackages.length > 0 && (
         <div className="space-y-6">
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 sm:p-7 shadow-2xs">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-amber-200">
+          <div className="bg-[#FDF8EB] border border-[#E5CFA0] rounded-xl p-6">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-[#E5CFA0]">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-                  <HiClock className="w-6 h-6" />
+                <div className="w-10 h-10 rounded-lg bg-[#F5E8C7] text-[#7C5314] flex items-center justify-center shrink-0">
+                  <HiClock className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-200/70 text-amber-900 border border-amber-300">
-                    Status: Menunggu Verifikasi Admin
+                  <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-[#F5E8C7] text-[#7C5314]">
+                    Menunggu verifikasi admin
                   </span>
-                  <h2 className="text-base sm:text-lg font-bold text-amber-950 tracking-tight mt-1">
+                  <h2 className="text-base font-medium text-[#181A18] mt-1">
                     Admin Sedang Meninjau Pembayaran Anda
                   </h2>
                 </div>
@@ -1307,15 +1617,15 @@ const BookingPage = () => {
                 type="button"
                 onClick={handleRefreshStatus}
                 disabled={refreshingStatus}
-                className="px-4 py-2 bg-white text-amber-900 hover:bg-amber-100/60 border border-amber-300 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 shadow-2xs self-start sm:self-auto"
+                className="px-3.5 py-2 bg-white text-[#7C5314] hover:bg-[#FAF5E8] border border-[#E5CFA0] font-medium text-xs rounded-lg transition-colors flex items-center gap-1.5 self-start sm:self-auto"
               >
                 <HiArrowPath className={`w-4 h-4 ${refreshingStatus ? 'animate-spin' : ''}`} />
                 <span>{refreshingStatus ? 'Memeriksa...' : 'Cek Status Konfirmasi'}</span>
               </button>
             </div>
 
-            <p className="text-xs sm:text-sm text-amber-900/80 mt-4 leading-relaxed">
-              Terima kasih! Bukti transfer paket pelatihan via Virtual Account telah terkirim. Saat ini <strong>Admin sedang meninjau pembayaran Anda</strong>. Begitu diverifikasi lunas, kuota sesi latihan Anda akan langsung aktif dan formulir pemilihan jadwal latihan akan terbuka otomatis.
+            <p className="text-xs sm:text-sm text-[#525652] mt-4 leading-relaxed">
+              Bukti transfer paket pelatihan via Virtual Account telah diterima. Setelah Admin mengonfirmasi pelunasan, kuota sesi akan aktif dan formulir jadwal terbuka otomatis.
             </p>
 
             {/* Daftar Paket yang Sedang Menunggu Konfirmasi */}
@@ -1323,84 +1633,83 @@ const BookingPage = () => {
               {pendingPackages.map((pkg) => (
                 <div
                   key={pkg.id}
-                  className="bg-white rounded-2xl p-5 border border-amber-200 shadow-xs space-y-3"
+                  className="bg-white rounded-xl p-5 border border-[#E5CFA0] space-y-3"
                 >
-                  <div className="flex items-start justify-between">
+                  <div className="flex items-start justify-between gap-3">
                     <div>
-                      <h3 className="font-bold text-slate-900 text-sm">{pkg.packageName}</h3>
-                      <p className="text-xs text-emerald-800 font-bold mt-0.5">
+                      <h3 className="font-medium text-[#181A18] text-sm">{pkg.packageName}</h3>
+                      <p className="text-xs text-[#163D2B] font-medium mt-0.5">
                         Coach: {pkg.coachName}
                       </p>
                     </div>
-                    <span className="font-bold text-slate-900 text-sm">
+                    <span className="font-mono tabular-nums font-medium text-[#181A18] text-sm shrink-0">
                       {formatCurrency(pkg.packagePrice || pkg.paidAmount)}
                     </span>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <span className="font-mono text-xs bg-slate-100 px-2.5 py-1 rounded-lg font-bold text-slate-700">
+                  <div className="pt-3 border-t border-[rgba(24,26,24,0.08)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span className="font-mono tabular-nums text-xs bg-[#F4F2EC] px-2.5 py-1 rounded-md font-medium text-[#181A18]">
                       VA {pkg.paymentBank}: {pkg.vaNumber}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       <a
                         href={`https://wa.me/6282176938986?text=${encodeURIComponent(
-                          `Halo Admin Volta Tennis Club, saya ingin mengirimkan bukti transfer pembayaran paket latihan:\n\n- Nama: ${userProfile?.displayName || 'Member'}\n- Paket: ${pkg.packageName}\n- Nominal: ${formatCurrency(pkg.packagePrice || pkg.paidAmount)}\n- Bank: ${pkg.paymentBank}\n- No. VA: ${pkg.vaNumber}\n\nMohon diverifikasi agar form jadwal sesi latihan dapat aktif. Terima kasih!`
+                          `Halo Admin Volta Tennis Club, saya ingin mengirimkan bukti transfer pembayaran paket latihan:\n\n- Nama: ${userProfile?.displayName || 'Member'}\n- Paket: ${pkg.packageName}\n- Nominal: ${formatCurrency(pkg.packagePrice || pkg.paidAmount)}\n- Bank: ${pkg.paymentBank}\n- No. VA: ${pkg.vaNumber}\n\nMohon diverifikasi agar form jadwal sesi latihan dapat aktif. Terima kasih.`
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
+                        className="px-3.5 py-2 bg-[#163D2B] hover:bg-[#112F21] text-white font-medium text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
                       >
                         <HiChatBubbleLeftRight className="w-4 h-4" />
                         <span>Kirim Bukti ke WhatsApp</span>
                       </a>
-                      <button
-                        type="button"
-                        onClick={() => handleInstantConfirmPending(pkg.id)}
-                        className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
-                        title="Simulasi verifikasi instan untuk demo pengujian"
-                      >
-                        <HiShieldCheck className="w-4 h-4 text-emerald-700" />
-                        <span>Simulasi Verifikasi (Demo)</span>
-                      </button>
+                      {demoPaymentsEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => handleInstantConfirmPending(pkg.id)}
+                          className="px-3 py-2 bg-[#F4F2EC] hover:bg-[#EAE7DE] text-[#181A18] font-medium text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
+                          title="Simulasi verifikasi instan untuk demo pengujian"
+                        >
+                          <HiShieldCheck className="w-4 h-4 text-[#163D2B]" />
+                          <span>Simulasi Verifikasi</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
               ))}
             </div>
 
-            <div className="mt-6 pt-4 border-t border-amber-200/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-amber-900/70">
-              <span>Admin biasanya memverifikasi dalam beberapa menit di jam operasional.</span>
+            <div className="mt-5 pt-4 border-t border-[#E5CFA0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#666B66]">
+              <span>Admin memverifikasi pembayaran pada jam operasional klub.</span>
               <button
                 type="button"
                 onClick={() => setViewMode('order')}
-                className="font-bold underline text-amber-950 hover:text-black"
+                className="font-medium underline text-[#181A18] hover:text-[#163D2B]"
               >
-                Ingin pesan paket tambahan?
+                Pesan paket tambahan
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* =========================================================================
-          VIEW MODE A: PESAN & BAYAR PAKET RATE CARD (ORDER VIEW)
-          TIDAK MENAMPILKAN FORM TANGGAL & JAM SEBELUM PAKET DIPESAN & DIBAYAR!
-          ========================================================================= */}
+      {/* VIEW MODE A: PESAN & BAYAR PAKET RATE CARD */}
       {viewMode === 'order' && (
-        <div className="space-y-8 animate-in fade-in duration-200">
+        <div className="space-y-8">
           {/* LANGKAH 1: PILIH PAKET LATIHAN DARI RATE CARD */}
-          <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-7 shadow-2xs">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-5 border-b border-slate-100">
+          <div className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-5 border-b border-[rgba(24,26,24,0.08)]">
               <div className="flex items-center gap-3">
-                <span className="w-7 h-7 rounded-full bg-emerald-800 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-lg bg-[#163D2B] text-white font-mono tabular-nums font-medium text-xs flex items-center justify-center shrink-0">
                   1
                 </span>
                 <div>
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                  <h2 className="text-base sm:text-lg font-medium text-[#181A18] tracking-tight">
                     Pilih Paket Pelatihan (Official Rate Card)
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih paket sesuai kategori kebutuhan latihan Anda (Coaching Basecamp, Coaching Out Basecamp, atau Junior Class).
+                  <p className="text-xs text-[#666B66] mt-0.5">
+                    Pilih paket sesuai kategori kebutuhan latihan Anda.
                   </p>
                 </div>
               </div>
@@ -1418,20 +1727,11 @@ const BookingPage = () => {
                   <button
                     key={cat.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedCategory(cat.id);
-                      if (cat.id !== 'all') {
-                        const targetSection = packageCategorySections.find((s) => s.id === cat.id);
-                        const firstInCat = targetSection?.packages?.[0];
-                        if (firstInCat && selectedPackage?.id !== firstInCat.id) {
-                          setSelectedPackage(firstInCat);
-                        }
-                      }
-                    }}
-                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all ${
+                    onClick={() => setSelectedCategory(cat.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                       selectedCategory === cat.id
-                        ? 'bg-emerald-800 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        ? 'bg-[#163D2B] text-white'
+                        : 'bg-[#F4F2EC] text-[#525652] hover:bg-[#EAE7DE]'
                     }`}
                   >
                     {cat.label}
@@ -1440,52 +1740,50 @@ const BookingPage = () => {
               </div>
             </div>
 
-            {/* Bagian Paket per Kategori (Coaching Basecamp -> Coaching Out Basecamp -> Junior) */}
+            {/* Bagian Paket per Kategori */}
             <div className="space-y-10 mt-6">
               {visibleCategorySections.map((section, idx) => (
-                <div key={section.id} className={idx > 0 ? 'pt-8 border-t border-slate-200' : ''}>
-                  {/* Heading Kategori Paket */}
+                <div key={section.id} className={idx > 0 ? 'pt-8 border-t border-[rgba(24,26,24,0.09)]' : ''}>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                     <div>
-                      <div className="flex items-center gap-2.5">
-                        <h3 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <h3 className="text-base sm:text-lg font-medium text-[#181A18] tracking-tight">
                           {section.title}
                         </h3>
-                        <span className={`text-[10px] sm:text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${section.badgeClass}`}>
+                        <span className={`text-xs font-medium px-2.5 py-0.5 rounded-md border ${section.badgeClass}`}>
                           {section.badge}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-1">
+                      <p className="text-xs text-[#666B66] mt-1">
                         {section.subtitle}
                       </p>
                     </div>
-                    <span className="text-xs font-bold text-slate-400 self-start sm:self-auto">
-                      {section.packages.length} Paket
+                    <span className="text-xs font-mono tabular-nums text-[#666B66] self-start sm:self-auto">
+                      {section.packages.length} paket
                     </span>
                   </div>
 
-                  {/* Grid Kartu Paket (1 2 3) */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {/* Grid Kartu Paket */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {section.packages.map((pkg) => {
                       const isSelected = selectedPackage?.id === pkg.id;
                       return (
                         <div
                           key={pkg.id}
-                          onClick={() => setSelectedPackage(pkg)}
+                          onClick={() => handleSelectOrderPackage(pkg)}
                           className={`rounded-xl p-5 border cursor-pointer transition-colors flex flex-col justify-between relative ${
                             isSelected
-                              ? 'border-emerald-700 bg-emerald-50/50 shadow-2xs ring-1 ring-emerald-700/30'
-                              : 'border-slate-200 bg-white hover:border-slate-300'
+                              ? 'border-[#163D2B] bg-[#F2F7F4] ring-1 ring-[#163D2B]/30'
+                              : 'border-[rgba(24,26,24,0.11)] bg-white hover:border-[rgba(24,26,24,0.25)]'
                           }`}
                         >
-                          {/* Header Kartu */}
                           <div>
                             <div className="flex items-start justify-between gap-2 mb-3">
                               <span
-                                className={`text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded border ${
+                                className={`text-xs font-medium px-2 py-0.5 rounded-md border ${
                                   isSelected
-                                    ? 'bg-emerald-700 text-white border-emerald-700'
-                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                    ? 'bg-[#163D2B] text-white border-[#163D2B]'
+                                    : 'bg-[#F4F2EC] text-[#525652] border-[rgba(24,26,24,0.09)]'
                                 }`}
                               >
                                 {pkg.badge || pkg.categoryName}
@@ -1494,64 +1792,61 @@ const BookingPage = () => {
                               <div
                                 className={`w-4 h-4 rounded-full flex items-center justify-center border transition-colors ${
                                   isSelected
-                                    ? 'bg-emerald-700 border-emerald-700 text-white'
-                                    : 'border-slate-300 bg-white'
+                                    ? 'bg-[#163D2B] border-[#163D2B] text-white'
+                                    : 'border-[rgba(24,26,24,0.24)] bg-white'
                                 }`}
                               >
-                                {isSelected && <HiCheck className="w-3 h-3 stroke-[3]" />}
+                                {isSelected && <HiCheck className="w-3 h-3" />}
                               </div>
                             </div>
 
-                            <h3 className="text-sm font-bold text-slate-900 leading-snug">
+                            <h3 className="text-sm font-medium text-[#181A18] leading-snug">
                               {pkg.name}
                             </h3>
 
                             <div className="mt-3 flex items-baseline gap-1.5">
-                              <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                              <span className="text-xl font-mono tabular-nums font-medium text-[#181A18] tracking-tight">
                                 {formatCurrency(pkg.price)}
                               </span>
-                              <span className="text-xs text-slate-400 font-medium">
-                                / {pkg.sessionCount} Sesi
+                              <span className="text-xs font-mono tabular-nums text-[#666B66]">
+                                / {pkg.sessionCount} sesi
                               </span>
                             </div>
 
-                            <div className="mt-2 text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
-                              <HiClock className="w-3.5 h-3.5" />
+                            <div className="mt-2 text-xs font-medium text-[#163D2B] flex items-center gap-1.5">
+                              <HiClock className="w-3.5 h-3.5 shrink-0" />
                               <span>{pkg.duration}</span>
-                              <span className="text-slate-300">•</span>
+                              <span className="text-[#9FA49F]" aria-hidden="true">·</span>
                               <span className="truncate">{pkg.courtNote}</span>
                             </div>
 
-                            <p className="text-xs text-slate-500 mt-2.5 leading-relaxed line-clamp-2">
+                            <p className="text-xs text-[#666B66] mt-2.5 leading-relaxed line-clamp-2">
                               {pkg.description}
                             </p>
 
-                            {/* List Fitur Unggulan */}
-                            <ul className="mt-4 pt-3 border-t border-slate-100 space-y-1 text-xs text-slate-600">
+                            <ul className="mt-4 pt-3 border-t border-[rgba(24,26,24,0.08)] space-y-1 text-xs text-[#525652]">
                               {pkg.features.map((feat, idx) => (
-                                <li key={idx} className="flex items-start gap-1.5">
-                                  <span className="text-emerald-700 shrink-0">•</span>
-                                  <span className="truncate">{feat}</span>
+                                <li key={idx} className="truncate">
+                                  {feat}
                                 </li>
                               ))}
                             </ul>
                           </div>
 
-                          {/* Tombol Pilih */}
                           <div className="mt-5 pt-3">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setSelectedPackage(pkg);
+                                handleSelectOrderPackage(pkg);
                               }}
-                              className={`w-full py-2.5 rounded-lg text-xs font-bold transition-colors ${
+                              className={`w-full h-9 rounded-lg text-xs font-medium transition-colors ${
                                 isSelected
-                                  ? 'bg-emerald-800 text-white shadow-2xs'
-                                  : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-900'
+                                  ? 'bg-[#163D2B] text-white'
+                                  : 'bg-[#F4F2EC] text-[#181A18] hover:bg-[#E5EDE8] hover:text-[#163D2B]'
                               }`}
                             >
-                              {isSelected ? '✓ Paket Terpilih' : 'Pilih Paket Ini'}
+                              {isSelected ? 'Paket terpilih' : 'Pilih paket'}
                             </button>
                           </div>
                         </div>
@@ -1563,26 +1858,26 @@ const BookingPage = () => {
             </div>
 
             {/* Banner Ringkasan Rain Policy & Link Brosur */}
-            <div className="mt-6 pt-5 border-t border-slate-100">
-              <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="mt-6 pt-5 border-t border-[rgba(24,26,24,0.08)]">
+              <div className="p-4 sm:p-5 rounded-xl bg-[#F7F6F2] border border-[rgba(24,26,24,0.09)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
+                  <div className="w-9 h-9 rounded-lg bg-[#E5EDE8] text-[#163D2B] flex items-center justify-center shrink-0 mt-0.5">
                     <HiInformationCircle className="w-5 h-5" />
                   </div>
                   <div>
-                    <h4 className="text-xs sm:text-sm font-bold text-slate-900">
-                      Ketentuan Rain Policy Lapangan Outdoor &amp; Verifikasi Manual Admin
+                    <h4 className="text-sm font-medium text-[#181A18]">
+                      Ketentuan Rain Policy Lapangan Outdoor &amp; Verifikasi Admin
                     </h4>
-                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                      &bull; <strong>Hujan &lt; 15 Menit:</strong> Free reschedule di web &mdash; Coach lapor &amp; Admin verifikasi, sistem otomatis mengembalikan kuota sesi hari itu.<br />
-                      &bull; <strong>Hujan 15–30 Menit:</strong> Member membayar setengah (1/2) harga paket per hari secara manual melalui Admin, kuota sesi tetap utuh.<br />
-                      &bull; <strong>Hujan &gt; 30–60 Menit:</strong> Paket sesi per hari otomatis terpakai penuh / hangus oleh sistem.
+                    <p className="text-xs text-[#525652] mt-1 leading-relaxed">
+                      <strong>Hujan &lt; 15 menit:</strong> Free reschedule di web, kuota sesi hari itu dikembalikan otomatis.<br />
+                      <strong>Hujan 15–30 menit:</strong> Bayar setengah (1/2) harga paket per hari melalui Admin, kuota sesi tetap utuh.<br />
+                      <strong>Hujan &gt; 30–60 menit:</strong> Paket sesi per hari otomatis terpakai penuh.
                     </p>
                   </div>
                 </div>
                 <Link
                   to="/dashboard/rate-card"
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-50 transition-all shrink-0 shadow-2xs self-start md:self-auto"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white text-[#163D2B] border border-[rgba(24,26,24,0.16)] hover:bg-[#F4F2EC] transition-colors shrink-0 self-start md:self-auto"
                 >
                   <HiDocumentText className="w-4 h-4" />
                   <span>Scan Brosur Asli</span>
@@ -1592,41 +1887,53 @@ const BookingPage = () => {
           </div>
 
           {/* LANGKAH 2: PEMBAYARAN PAKET VIA VIRTUAL ACCOUNT */}
-          <div className="bg-white rounded-xl border border-slate-200 p-6 sm:p-7 shadow-2xs">
-            <div className="flex items-center gap-3 pb-5 border-b border-slate-100">
-              <span className="w-7 h-7 rounded-full bg-emerald-800 text-white font-bold text-xs flex items-center justify-center shrink-0">
+          <div
+            ref={paymentSectionRef}
+            className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-6 scroll-mt-6"
+          >
+            <div className="flex items-center gap-3 pb-5 border-b border-[rgba(24,26,24,0.08)]">
+              <span className="w-7 h-7 rounded-lg bg-[#163D2B] text-white font-mono tabular-nums font-medium text-xs flex items-center justify-center shrink-0">
                 2
               </span>
               <div>
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                <h2 className="text-base sm:text-lg font-medium text-[#181A18] tracking-tight">
                   Selesaikan Pembayaran Paket (Virtual Account Bank)
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-[#666B66] mt-0.5">
                   Bayar sesuai harga paket Rate Card untuk diteruskan ke Admin guna verifikasi pelunasan.
                 </p>
               </div>
             </div>
 
+            {!selectedPackage ? (
+              <div className="mt-6 p-6 rounded-xl bg-[#F7F6F2] border border-dashed border-[rgba(24,26,24,0.16)] text-center space-y-1">
+                <p className="text-sm font-medium text-[#181A18]">
+                  Belum ada paket latihan yang dipilih
+                </p>
+                <p className="text-xs text-[#666B66]">
+                  Klik salah satu kartu paket pada Langkah 1 di atas untuk menampilkan rincian dan Virtual Account pembayaran.
+                </p>
+              </div>
+            ) : (
+            <>
             {/* Rincian Pesanan Singkat */}
-            <div className="mt-6 p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="mt-6 p-4 sm:p-5 rounded-xl bg-[#F7F6F2] border border-[rgba(24,26,24,0.09)] flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                  Ringkasan Paket
-                </span>
-                <p className="text-sm sm:text-base font-bold text-slate-900">
+                <p className="text-xs text-[#666B66] mb-1">Ringkasan paket</p>
+                <p className="text-base font-medium text-[#181A18]">
                   {selectedPackage?.name}
                 </p>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Kuota: <span className="font-bold text-slate-800">{selectedPackage?.sessionCount} Pertemuan / Sesi</span> &bull; Durasi: <span className="font-bold text-slate-800">{selectedPackage?.duration}</span>
+                <p className="text-xs text-[#525652] mt-0.5 font-mono tabular-nums">
+                  Kuota: {selectedPackage?.sessionCount} sesi · Durasi: {selectedPackage?.duration}
                 </p>
                 {selectedPackage?.packageType === 'junior_group' || selectedPackage?.id === 'rc_junior_group' ? (
-                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-950">
-                    <HiInformationCircle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                    <span>Khusus Junior Non-Private: Pelatih ditentukan langsung oleh Admin Volta (member tidak dapat memilih pelatih).</span>
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#FDF8EB] border border-[#E5CFA0] text-xs font-medium text-[#7C5314]">
+                    <HiInformationCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Khusus Junior Non-Private: Pelatih ditentukan langsung oleh Admin Volta.</span>
                   </div>
                 ) : (
-                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-900">
-                    <HiInformationCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EEF4F0] border border-[#BDD3C5] text-xs font-medium text-[#163D2B]">
+                    <HiInformationCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {selectedPackage?.packageType === 'junior_private' || selectedPackage?.id === 'rc_junior_private'
                         ? 'Khusus Junior Private: Anda bebas memilih pelatih resmi Volta saat mengatur jadwal sesi latihan.'
@@ -1636,34 +1943,100 @@ const BookingPage = () => {
                 )}
               </div>
 
-              <div className="text-left md:text-right pt-3 md:pt-0 border-t md:border-t-0 border-slate-200">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                  Total Tagihan Lunas
-                </span>
-                <span className="text-2xl font-bold text-emerald-800 tracking-tight block">
+              <div className="text-left md:text-right pt-3 md:pt-0 border-t md:border-t-0 border-[rgba(24,26,24,0.09)]">
+                <span className="text-xs text-[#666B66] block">Total pembayaran</span>
+                <span className="text-2xl font-mono tabular-nums font-medium text-[#163D2B] tracking-tight block">
                   {formatCurrency(selectedPackage?.price || 0)}
                 </span>
               </div>
             </div>
 
+            {isJuniorGroupOrderPackage && (
+              <section className="mt-5 rounded-xl border border-sky-200 bg-sky-50/60 p-4 sm:p-5">
+                <div className="flex items-start gap-3">
+                  <HiCalendarDays className="mt-0.5 h-5 w-5 shrink-0 text-sky-800" />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Jadwal Junior Group
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      Jadwal, tempat, dan coach ditentukan Admin. Setelah paket aktif, Anda dapat mendaftar ke jadwal yang masih tersedia. Daftar ini hanya untuk melihat jadwal dan belum mendaftarkan atau mengunci kuota.
+                    </p>
+                  </div>
+                </div>
+
+                {loadingJuniorGroupSessions ? (
+                  <div className="mt-4 flex items-center gap-2 text-sm text-slate-500">
+                    <Spinner size="sm" />
+                    <span>Memuat jadwal kelas...</span>
+                  </div>
+                ) : juniorGroupScheduleError ? (
+                  <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                    {juniorGroupScheduleError}
+                  </p>
+                ) : visibleJuniorGroupSessions.length === 0 ? (
+                  <p className="mt-4 rounded-lg border border-dashed border-sky-200 bg-white/70 px-3 py-4 text-center text-sm text-slate-600">
+                    Belum ada jadwal yang dapat dipesan lebih dari 5 jam ke depan. Admin akan memperbarui jadwal berikutnya.
+                  </p>
+                ) : (
+                  <ul className="mt-4 grid gap-2 sm:grid-cols-2">
+                    {visibleJuniorGroupSessions.map((session) => {
+                      const isFull = session.reservedCount >= session.capacity;
+                      return (
+                        <li
+                          key={session.id}
+                          className="rounded-lg border border-slate-200 bg-white p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="text-sm font-semibold text-slate-900">
+                                {formatDate(session.date)}
+                              </p>
+                              <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-sky-900">
+                                <HiClock className="h-3.5 w-3.5" />
+                                {session.startTime}–{session.endTime} WIB
+                              </p>
+                            </div>
+                            <span className={`shrink-0 rounded-full px-2 py-1 text-[11px] font-semibold ${
+                              isFull ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800'
+                            }`}>
+                              {isFull ? 'Penuh' : `${session.capacity - session.reservedCount} kuota`}
+                            </span>
+                          </div>
+                          <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-700">
+                            <HiMapPin className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                            <span className="truncate">{session.venueName}</span>
+                          </p>
+                          <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-700">
+                            <HiAcademicCap className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                            <span className="truncate">{session.coachName}</span>
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+
             {/* Pilihan Bank VA */}
             <div className="mt-6">
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                Pilih Bank Virtual Account
+              <label className="block text-xs font-medium text-[#181A18] mb-2">
+                Pilih bank Virtual Account
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:max-w-xs">
                 {VA_BANKS.map((bank) => (
                   <button
                     key={bank.id}
                     type="button"
                     onClick={() => setSelectedBank(bank.id)}
-                    className={`p-3.5 rounded-2xl border-2 text-center font-bold text-xs transition-all flex flex-col items-center justify-center gap-1.5 ${
+                    className={`p-3.5 rounded-xl border text-center font-medium text-xs transition-colors flex flex-col items-center justify-center gap-1.5 ${
                       selectedBank === bank.id
-                        ? 'border-emerald-700 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-700/20'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        ? 'border-[#163D2B] bg-[#EEF4F0] text-[#163D2B]'
+                        : 'border-[rgba(24,26,24,0.14)] bg-white text-[#525652] hover:bg-[#F7F6F2]'
                     }`}
                   >
-                    <HiBuildingLibrary className="w-5 h-5 text-emerald-700" />
+                    <HiBuildingLibrary className="w-5 h-5 text-[#163D2B]" />
                     <span>{bank.shortName}</span>
                   </button>
                 ))}
@@ -1671,30 +2044,30 @@ const BookingPage = () => {
             </div>
 
             {/* Kotak Virtual Account & Instruksi */}
-            <div className="mt-6 p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-950 text-white shadow-lg relative overflow-hidden">
+            <div className="mt-6 p-5 sm:p-6 rounded-xl bg-[#181A18] text-[#FAF8F3] border border-white/10">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
-                    Virtual Account Tujuan ({activeBankObj.shortName})
+                  <span className="text-xs font-medium text-[#B8D1C2] block">
+                    Virtual Account tujuan ({activeBankObj.shortName})
                   </span>
-                  <div className="flex items-center gap-3 mt-1.5">
-                    <span className="font-mono text-xl sm:text-2xl font-bold tracking-widest text-white">
+                  <div className="flex flex-wrap items-center gap-3 mt-1.5">
+                    <span className="font-mono tabular-nums text-xl sm:text-2xl font-medium tracking-[0.06em] text-white">
                       {currentVaNumber.replace(/(\d{4})/g, '$1 ').trim()}
                     </span>
                     <button
                       type="button"
                       onClick={handleCopyVa}
-                      className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold transition-colors flex items-center gap-1"
+                      className="px-3 py-1 rounded-md bg-white/10 hover:bg-white/20 text-xs font-medium transition-colors flex items-center gap-1.5"
                     >
                       {copiedVa ? (
                         <>
-                          <HiCheck className="w-3.5 h-3.5 text-emerald-400" />
-                          <span className="text-emerald-400">Tersalin!</span>
+                          <HiCheck className="w-3.5 h-3.5 text-[#B8D1C2]" />
+                          <span className="text-[#B8D1C2]">Tersalin</span>
                         </>
                       ) : (
                         <>
                           <HiDocumentDuplicate className="w-3.5 h-3.5" />
-                          <span>Salin No. VA</span>
+                          <span>Salin no. VA</span>
                         </>
                       )}
                     </button>
@@ -1702,47 +2075,43 @@ const BookingPage = () => {
                 </div>
 
                 <div className="text-left sm:text-right">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Atas Nama
-                  </span>
-                  <span className="text-sm font-bold text-white block mt-0.5">
-                    VOLTA TENIS CLUB &bull; {userProfile?.displayName || 'MEMBER'}
+                  <span className="text-xs text-[#A3ABA5] block">Atas nama</span>
+                  <span className="text-sm font-medium text-white block mt-0.5">
+                    Volta Tenis Club · {userProfile?.displayName || 'Member'}
                   </span>
                 </div>
               </div>
 
-              {/* Rincian Nominal & Tombol Salin */}
               <div className="pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="text-slate-400">Total Pembayaran:</span>
-                  <span className="font-bold text-base text-emerald-300">
+                  <span className="text-[#A3ABA5]">Total pembayaran:</span>
+                  <span className="font-mono tabular-nums font-medium text-base text-white">
                     {formatCurrency(selectedPackage?.price || 0)}
                   </span>
                   <button
                     type="button"
                     onClick={handleCopyAmount}
-                    className="ml-2 text-[11px] underline text-slate-300 hover:text-white"
+                    className="ml-2 text-xs underline text-[#DCE7E0] hover:text-white"
                   >
-                    {copiedAmount ? 'Nominal Tersalin!' : 'Salin Nominal'}
+                    {copiedAmount ? 'Nominal tersalin' : 'Salin nominal'}
                   </button>
                 </div>
 
-                <div className="text-[11px] text-amber-300 font-semibold flex items-center gap-1.5">
+                <div className="text-xs text-[#E5CFA0] font-medium flex items-center gap-1.5">
                   <HiClock className="w-4 h-4" />
-                  <span>Batas Pembayaran: 24 Jam dari Pemesanan</span>
+                  <span>Batas pembayaran: 24 jam</span>
                 </div>
               </div>
 
-              {/* Panduan Transfer Collapsible */}
               <div className="mt-5 pt-4 border-t border-white/10">
                 <div className="flex items-center gap-2 mb-3">
                   <button
                     type="button"
                     onClick={() => setOpenStepTab('mbanking')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                    className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                       openStepTab === 'mbanking'
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-white/10 text-slate-300 hover:bg-white/15'
+                        ? 'bg-[#163D2B] text-white'
+                        : 'bg-white/10 text-[#DCE7E0] hover:bg-white/15'
                     }`}
                   >
                     Petunjuk m-Banking
@@ -1750,17 +2119,17 @@ const BookingPage = () => {
                   <button
                     type="button"
                     onClick={() => setOpenStepTab('atm')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                    className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                       openStepTab === 'atm'
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-white/10 text-slate-300 hover:bg-white/15'
+                        ? 'bg-[#163D2B] text-white'
+                        : 'bg-white/10 text-[#DCE7E0] hover:bg-white/15'
                     }`}
                   >
                     Petunjuk ATM
                   </button>
                 </div>
 
-                <ol className="list-decimal list-inside space-y-1 text-xs text-slate-300 leading-relaxed">
+                <ol className="list-decimal list-inside space-y-1 text-xs text-[#DCE2DE] leading-relaxed">
                   {(openStepTab === 'mbanking'
                     ? activeBankObj.mBankingSteps
                     : activeBankObj.atmSteps
@@ -1771,15 +2140,14 @@ const BookingPage = () => {
               </div>
             </div>
 
-            {/* Unggah Bukti Pembayaran Langsung */}
+            {/* Unggah Bukti Transfer */}
             <div className="mt-5">
-              {/* Unggah Bukti Transfer (.jpg/.png/.pdf) */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <p className="text-xs font-bold text-slate-900">
-                  Unggah Bukti Transfer di Website (.JPG / .PNG / .PDF)
+              <div className="p-4 rounded-xl bg-[#F7F6F2] border border-[rgba(24,26,24,0.09)] space-y-2.5">
+                <p className="text-xs font-medium text-[#181A18]">
+                  Unggah bukti transfer (.JPG / .PNG / .PDF)
                 </p>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Lampirkan tangkapan layar/struk transfer Anda agar Admin dapat memverifikasi pembayaran lebih cepat.
+                <p className="text-xs text-[#666B66] leading-relaxed">
+                  Lampirkan tangkapan layar atau struk transfer Anda agar Admin dapat memverifikasi pembayaran lebih cepat.
                 </p>
                 <input
                   type="file"
@@ -1798,21 +2166,21 @@ const BookingPage = () => {
                       setUploadingProof(false);
                     }
                   }}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-800 file:text-white hover:file:bg-emerald-900 cursor-pointer"
+                  className="block w-full text-xs text-[#525652] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-[#163D2B] file:text-white hover:file:bg-[#112F21] cursor-pointer"
                 />
                 {uploadingProof && (
-                  <p className="text-xs text-emerald-700 font-semibold">Mengunggah file bukti...</p>
+                  <p className="text-xs text-[#163D2B] font-medium">Mengunggah file bukti...</p>
                 )}
                 {proofUrl && !uploadingProof && (
-                  <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs">
-                    <span className="font-semibold text-emerald-900 truncate">
-                      ✓ {proofFileName || 'Bukti terunggah'}
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#EEF4F0] border border-[#BDD3C5] text-xs">
+                    <span className="font-medium text-[#163D2B] truncate">
+                      {proofFileName || 'Bukti terunggah'}
                     </span>
                     <a
                       href={resolveAssetUrl(proofUrl)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-emerald-800 underline font-bold shrink-0"
+                      className="text-[#163D2B] underline font-medium shrink-0"
                     >
                       Lihat
                     </a>
@@ -1821,18 +2189,18 @@ const BookingPage = () => {
               </div>
             </div>
 
-            {/* Callout Kirim Bukti Transfer ke WhatsApp Admin */}
-            <div className="mt-4 p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Callout WhatsApp Admin */}
+            <div className="mt-4 p-4 rounded-xl bg-[#EEF4F0] border border-[#BDD3C5] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start sm:items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-lg bg-white text-[#163D2B] flex items-center justify-center shrink-0">
                   <HiChatBubbleLeftRight className="w-4 h-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-emerald-950">
-                    Konfirmasi Bukti Transfer via WhatsApp Admin
+                  <p className="text-xs font-medium text-[#181A18]">
+                    Konfirmasi bukti transfer via WhatsApp Admin
                   </p>
-                  <p className="text-xs text-emerald-800 mt-0.5">
-                    Setelah melakukan transfer ke Virtual Account di atas, Anda dapat langsung mengirim bukti transfer ke WhatsApp resmi Volta (0821-7693-8986).
+                  <p className="text-xs text-[#525652] mt-0.5 font-mono tabular-nums">
+                    Kirim bukti transfer VA ke WhatsApp resmi Volta (0821-7693-8986).
                   </p>
                 </div>
               </div>
@@ -1842,38 +2210,40 @@ const BookingPage = () => {
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs rounded-lg transition-colors shrink-0 whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#163D2B] hover:bg-[#112F21] text-white font-medium text-xs rounded-lg transition-colors shrink-0 whitespace-nowrap"
               >
                 <HiChatBubbleLeftRight className="w-4 h-4" />
-                <span>Kirim Bukti ke WhatsApp</span>
+                <span>Kirim via WhatsApp</span>
               </a>
             </div>
 
             {/* Tombol Aksi Konfirmasi Pembayaran */}
-            <div className="mt-7 flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-100">
-              <div className="text-xs text-slate-500">
-                Klik tombol di bawah untuk mengonfirmasi pembayaran lunas dan langsung membuka formulir jadwal sesi latihan Anda bersama coach.
-              </div>
+            <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-[rgba(24,26,24,0.08)]">
+              <p className="text-xs text-[#666B66]">
+                Konfirmasi pengajuan pembayaran untuk meneruskan pesanan paket ke Admin.
+              </p>
 
               <button
                 type="button"
                 onClick={handleConfirmAndPayPackage}
                 disabled={orderPaymentLoading || !selectedPackage}
-                className="w-full sm:w-auto px-8 py-3.5 bg-emerald-800 hover:bg-emerald-900 text-white font-bold rounded-xl text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full sm:w-auto h-10 px-6 bg-[#163D2B] hover:bg-[#112F21] text-white font-medium rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {orderPaymentLoading ? (
                   <>
                     <Spinner size="sm" />
-                    <span>Memproses Konfirmasi Pembayaran...</span>
+                    <span>Memproses konfirmasi...</span>
                   </>
                 ) : (
                   <>
-                    <HiShieldCheck className="w-5 h-5" />
+                    <HiShieldCheck className="w-4 h-4" />
                     <span>Konfirmasi Pembayaran VA</span>
                   </>
                 )}
               </button>
             </div>
+            </>
+            )}
           </div>
         </div>
       )}
@@ -1883,22 +2253,22 @@ const BookingPage = () => {
           HANYA DITAMPILKAN JIKA PEMBAYARAN TELAH DIKONFIRMASI LUNAS OLEH ADMIN!
           ========================================================================= */}
       {viewMode === 'schedule' && activePackages.length > 0 && (
-        <div className="space-y-8 animate-in fade-in duration-200">
+        <div className="space-y-6 animate-in">
           {/* Banner Kartu Paket Aktif Member */}
-          <div className="bg-[#163D2B] text-white rounded-xl p-6 sm:p-7 shadow-2xs relative">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 relative z-10">
+          <div className="bg-[#163D2B] text-white rounded-xl p-6 border border-[#23543D] relative">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
               <div>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-semibold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 mb-2">
-                  Lunas Terverifikasi Admin
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium bg-white/10 text-[#DCE7E0] border border-white/15 mb-2">
+                  Lunas terverifikasi admin
                 </span>
-                <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                <h2 className="text-xl sm:text-2xl font-medium text-white tracking-tight">
                   {selectedActivePackage?.packageName}
                 </h2>
-                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-emerald-100">
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#DCE7E0]">
                   <span className="flex items-center gap-1.5">
-                    <HiAcademicCap className="w-4 h-4 text-emerald-400" />
+                    <HiAcademicCap className="w-4 h-4 text-[#B8D1C2]" />
                     <span>
-                      Coach:{' '}
+                      Pelatih:{' '}
                       {isHeadCoachPackage
                         ? 'Coach Abdi (Head Coach Volta)'
                         : isJuniorGroupPackage
@@ -1907,14 +2277,14 @@ const BookingPage = () => {
                           selectedActivePackage.coachName !== 'per_session' &&
                           selectedActivePackage.coachName !== 'Dipilih per Sesi Latihan'
                         ? selectedActivePackage.coachName
-                        : 'Dipilih per Sesi Latihan'}
+                        : 'Dipilih per sesi latihan'}
                     </span>
                   </span>
-                  <span>•</span>
-                  <span className="font-semibold text-emerald-300">
-                    Sisa Kuota: {selectedActivePackage?.remainingSessions} Sesi
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums font-medium text-[#FAF8F3]">
+                    Sisa kuota: {selectedActivePackage?.remainingSessions} sesi
                   </span>
-                  <span>•</span>
+                  <span aria-hidden="true">·</span>
                   <span>Lunas via VA {selectedActivePackage?.paymentBank}</span>
                 </div>
               </div>
@@ -1922,8 +2292,8 @@ const BookingPage = () => {
               {/* Pemilih Paket Aktif jika member punya lebih dari 1 paket */}
               {activePackages.length > 1 && (
                 <div className="bg-white/10 p-3 rounded-lg border border-white/15">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-emerald-300 block mb-1">
-                    Pilih Paket yang Digunakan
+                  <label className="text-xs font-medium text-[#DCE7E0] block mb-1">
+                    Paket yang digunakan
                   </label>
                   <select
                     value={selectedActivePackage?.id}
@@ -1931,7 +2301,7 @@ const BookingPage = () => {
                       const found = activePackages.find((p) => p.id === e.target.value);
                       if (found) setSelectedActivePackage(found);
                     }}
-                    className="text-xs font-semibold bg-slate-900 text-white rounded-lg px-3 py-2 border border-white/20 focus:outline-none"
+                    className="text-xs font-medium bg-[#112F21] text-white rounded-lg px-3 py-2 border border-white/20 focus:outline-none"
                   >
                     {activePackages.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -1948,16 +2318,16 @@ const BookingPage = () => {
           {(selectedActivePackage?.sessionCount || 1) >= 10 &&
             (selectedActivePackage?.remainingSessions ?? 1) <= 2 &&
             (selectedActivePackage?.remainingSessions ?? 1) > 0 && (
-            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-900">
+            <div className="bg-[#FFFBEB] border border-[#E5CFA0] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[#7C5314]">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-xl bg-amber-200 text-amber-900 flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-lg bg-[#FDF3D7] text-[#7C5314] flex items-center justify-center shrink-0">
                   <HiExclamationTriangle className="w-4 h-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wide">
-                    Kuota Paket Latihan Anda Hampir Habis!
+                  <p className="text-xs font-semibold">
+                    Kuota paket latihan hampir habis
                   </p>
-                  <p className="text-xs text-amber-800 mt-0.5">
+                  <p className="text-xs text-[#92400E] mt-0.5 tabular-nums">
                     Sisa kuota sesi paket Anda tinggal {selectedActivePackage?.remainingSessions} sesi. Pesan paket baru di Rate Card agar jadwal latihan Anda terus berlanjut.
                   </p>
                 </div>
@@ -1965,25 +2335,167 @@ const BookingPage = () => {
               <button
                 type="button"
                 onClick={() => setViewMode('order')}
-                className="px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-xl text-xs font-bold shrink-0 shadow-xs transition-all"
+                className="px-4 py-2 bg-[#7C5314] hover:bg-[#5C412B] text-white rounded-lg text-xs font-medium shrink-0 transition-colors cursor-pointer"
               >
                 Pesan Paket Baru
               </button>
             </div>
           )}
 
-          {/* Form Pemilihan Lapangan, Tanggal & Jam Sesi Latihan */}
+          {isJuniorGroupPackage && (
+            <form
+              onSubmit={handleScheduleSession}
+              className="space-y-5 rounded-xl border border-sky-200 bg-white p-5 shadow-xs sm:p-6"
+            >
+              <div>
+                <h3 className="text-lg font-semibold text-slate-900">Pilih Kelas Junior Group</h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  Jadwal, tempat, dan coach ditentukan Admin. Anda hanya dapat mendaftar ke sesi yang tersedia.
+                  Setiap kelas berlangsung 2 jam dengan kuota maksimal 13 peserta.
+                </p>
+              </div>
+
+              {(scheduleErrorMsg || juniorGroupScheduleError) && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                  {scheduleErrorMsg || juniorGroupScheduleError}
+                </p>
+              )}
+              {scheduleSuccessMsg && (
+                <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+                  {scheduleSuccessMsg}
+                </p>
+              )}
+
+              {loadingJuniorGroupSessions ? (
+                <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-500">
+                  <Spinner size="sm" />
+                  <span>Memuat jadwal kelas...</span>
+                </div>
+              ) : visibleJuniorGroupSessions.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center text-sm text-slate-600">
+                  Belum ada jadwal kelas yang dapat dipesan. Admin akan memperbarui jadwal berikutnya.
+                </p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {visibleJuniorGroupSessions.map((session) => {
+                    const isFull = session.reservedCount >= session.capacity;
+                    const isSelected = selectedJuniorGroupSessionId === session.id;
+                    return (
+                      <button
+                        key={session.id}
+                        type="button"
+                        disabled={isFull}
+                        onClick={() => setSelectedJuniorGroupSessionId(session.id)}
+                        className={`rounded-xl border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                          isSelected
+                            ? 'border-sky-800 bg-sky-50 ring-2 ring-sky-800/20'
+                            : 'border-slate-200 bg-white hover:border-sky-400'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="font-semibold text-slate-900">{formatDate(session.date)}</p>
+                            <p className="mt-1 text-sm font-medium text-sky-900">
+                              {session.startTime}–{session.endTime} WIB
+                            </p>
+                          </div>
+                          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            isFull ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800'
+                          }`}>
+                            {isFull ? 'Penuh' : `${session.capacity - session.reservedCount} kuota tersisa`}
+                          </span>
+                        </div>
+                        <p className="mt-3 text-sm text-slate-700">Tempat: {session.venueName}</p>
+                        <p className="mt-1 text-sm text-slate-700">Coach: {session.coachName}</p>
+                        <p className="mt-2 text-xs text-slate-500">
+                          {session.reservedCount}/{session.capacity} peserta terdaftar
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedJuniorGroupSession && (
+                <p className="text-sm text-slate-600">
+                  Dipilih: <strong>{formatDate(selectedJuniorGroupSession.date)}</strong>,{' '}
+                  {selectedJuniorGroupSession.startTime}–{selectedJuniorGroupSession.endTime} WIB ·{' '}
+                  {selectedJuniorGroupSession.venueName} · {selectedJuniorGroupSession.coachName}
+                </p>
+              )}
+
+              <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-slate-500">Mendaftar akan menggunakan 1 kuota sesi paket Junior Group.</p>
+                <button
+                  type="submit"
+                  disabled={
+                    scheduleLoading ||
+                    !selectedJuniorGroupSession ||
+                    selectedJuniorGroupSession.reservedCount >= selectedJuniorGroupSession.capacity
+                  }
+                  className="rounded-lg bg-sky-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {scheduleLoading ? 'Mendaftarkan...' : 'Daftar ke Kelas'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {!isJuniorGroupPackage && (
+          <>
+          {/* Form Pemilihan Lapangan, Tanggal & Jam Sesi Latihan (Wizard Step-by-Step) */}
           <form
+            ref={scheduleFormRef}
             onSubmit={handleScheduleSession}
-            className="bg-white rounded-xl border border-slate-200 p-6 sm:p-7 shadow-xs space-y-7"
+            className="bg-white rounded-xl border border-slate-200 p-6 sm:p-7 shadow-xs space-y-6 scroll-mt-6"
           >
-            <div className="border-b border-slate-100 pb-4">
-              <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                Atur Sendiri Lokasi Lapangan, Tanggal & Jam Latihan Anda
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Member yang menentukan sendiri lokasi lapangan yang diinginkan (Basecamp Volta atau Out Basecamp), pelatih (coach), dan jadwal sesi latihan.
-              </p>
+            <div className="border-b border-slate-100 pb-4 space-y-4">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                  Atur Sendiri Lokasi Lapangan, Jadwal &amp; Pelatih Anda
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Ikuti 3 langkah berikut secara bertahap tanpa perlu scroll panjang.
+                </p>
+              </div>
+
+              {/* Stepper Navigasi 3 Halaman */}
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { step: 1, title: '1. Lapangan', subtitle: 'Basecamp / Out' },
+                  { step: 2, title: '2. Jadwal Sesi', subtitle: 'Tanggal & Jam' },
+                  { step: 3, title: '3. Pelatih', subtitle: 'Pilih Coach' },
+                ].map((item) => {
+                  const isCurrent = scheduleStep === item.step;
+                  const isDone = scheduleStep > item.step;
+                  return (
+                    <button
+                      key={item.step}
+                      type="button"
+                      onClick={() => goToScheduleStep(item.step)}
+                      className={`text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                        isCurrent
+                          ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs'
+                          : isDone
+                          ? 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-bold truncate">{item.title}</span>
+                        {isDone && <HiCheckCircle className="w-4 h-4 text-emerald-700 shrink-0" />}
+                      </div>
+                      <span
+                        className={`text-[11px] block truncate mt-0.5 ${
+                          isCurrent ? 'text-emerald-200' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.subtitle}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Alert Error / Sukses */}
@@ -2001,8 +2513,10 @@ const BookingPage = () => {
             )}
 
             {/* ========================================================
-                LANGKAH 1: PILIH JENIS & LOKASI LAPANGAN (DITENTUKAN MEMBER)
+                PAGE 1: PILIH JENIS & LOKASI LAPANGAN (DITENTUKAN MEMBER)
                 ======================================================== */}
+            {scheduleStep === 1 && (
+            <>
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -2131,42 +2645,48 @@ const BookingPage = () => {
                           setSelectedCourtType('basecamp');
                         }
                       }}
-                      className={`p-4 rounded-2xl border text-left transition-all ${
+                      className={`p-4 rounded-xl border text-left transition-colors duration-150 cursor-pointer ${
                         isOutBasecampOnlyPackage
-                          ? 'opacity-40 cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400'
+                          ? 'opacity-45 cursor-not-allowed bg-[#F0EEE8] border-[rgba(24,26,24,0.09)] text-[#666B66]'
                           : selectedCourtType === 'basecamp'
-                          ? 'bg-emerald-900 text-white border-emerald-900 shadow-md ring-2 ring-emerald-500/20'
-                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                          ? 'bg-[#163D2B] text-white border-[#163D2B]'
+                          : 'bg-[#F7F6F2] hover:bg-[#F0EEE8] border-[rgba(24,26,24,0.09)] text-[#181A18]'
                       }`}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-emerald-400">Basecamp</span>
                         <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            isOutBasecampOnlyPackage
-                              ? 'bg-slate-200 text-slate-500'
-                              : selectedCourtType === 'basecamp'
-                              ? 'bg-emerald-700 text-white'
-                              : 'bg-emerald-100 text-emerald-800'
+                          className={`text-xs font-medium ${
+                            selectedCourtType === 'basecamp' ? 'text-[#B8D1C2]' : 'text-[#163D2B]'
                           }`}
                         >
-                          {isOutBasecampOnlyPackage ? 'Terkunci untuk Paket Ini' : '3 Lokasi • 4 Court'}
+                          Basecamp
+                        </span>
+                        <span
+                          className={`text-xs font-medium px-2 py-0.5 rounded-md ${
+                            isOutBasecampOnlyPackage
+                              ? 'bg-[#E5E2DA] text-[#666B66]'
+                              : selectedCourtType === 'basecamp'
+                              ? 'bg-white/15 text-[#FAF8F3]'
+                              : 'bg-[#EEF4F0] text-[#163D2B]'
+                          }`}
+                        >
+                          {isOutBasecampOnlyPackage ? 'Terkunci untuk paket ini' : '3 lokasi · 4 court'}
                         </span>
                       </div>
-                      <h4 className="text-sm font-extrabold leading-snug">
+                      <h4 className="text-sm font-semibold leading-snug">
                         Lapangan Basecamp Volta
                       </h4>
                       <p
                         className={`text-xs mt-1 leading-relaxed ${
                           isOutBasecampOnlyPackage
-                            ? 'text-slate-400'
+                            ? 'text-[#666B66]'
                             : selectedCourtType === 'basecamp'
-                            ? 'text-emerald-100'
-                            : 'text-slate-500'
+                            ? 'text-[#DCE7E0]'
+                            : 'text-[#525652]'
                         }`}
                       >
                         {isOutBasecampOnlyPackage
-                          ? 'Paket Out Basecamp tidak bisa bermain di Basecamp resmi Volta.'
+                          ? 'Paket Out Basecamp tidak dapat digunakan di Basecamp resmi Volta.'
                           : 'Tersedia di Lapangan Kosek (2 court), Emerald (1 court), dan Karya (1 court).'}
                       </p>
                     </button>
@@ -2174,50 +2694,56 @@ const BookingPage = () => {
                     <button
                       type="button"
                       onClick={() => setSelectedCourtType('out_basecamp')}
-                      className={`p-4 rounded-2xl border text-left transition-all ${
+                      className={`p-4 rounded-xl border text-left transition-colors duration-150 cursor-pointer ${
                         selectedCourtType === 'out_basecamp'
-                          ? 'bg-purple-950 text-white border-purple-900 shadow-md ring-2 ring-purple-500/20'
-                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                          ? 'bg-[#5C412B] text-white border-[#5C412B]'
+                          : 'bg-[#F7F6F2] hover:bg-[#F0EEE8] border-[rgba(24,26,24,0.09)] text-[#181A18]'
                       }`}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-purple-300">Out Basecamp</span>
                         <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            selectedCourtType === 'out_basecamp'
-                              ? 'bg-purple-800 text-white'
-                              : 'bg-purple-100 text-purple-800'
+                          className={`text-xs font-medium ${
+                            selectedCourtType === 'out_basecamp' ? 'text-[#E7D0BE]' : 'text-[#5C412B]'
                           }`}
                         >
-                          Pilihan Sendiri
+                          Out Basecamp
+                        </span>
+                        <span
+                          className={`text-xs font-medium px-2 py-0.5 rounded-md ${
+                            selectedCourtType === 'out_basecamp'
+                              ? 'bg-white/15 text-[#FAF8F3]'
+                              : 'bg-[#F6EDE7] text-[#5C412B]'
+                          }`}
+                        >
+                          Pilihan sendiri
                         </span>
                       </div>
-                      <h4 className="text-sm font-extrabold leading-snug">
+                      <h4 className="text-sm font-semibold leading-snug">
                         Lapangan Out Basecamp
                       </h4>
                       <p
                         className={`text-xs mt-1 leading-relaxed ${
-                          selectedCourtType === 'out_basecamp' ? 'text-purple-100' : 'text-slate-500'
+                          selectedCourtType === 'out_basecamp' ? 'text-[#F4E9E0]' : 'text-[#525652]'
                         }`}
                       >
-                        Bebas menentukan lapangan selain Volta. Wajib menuliskan nama & alamat/deskripsi lapangan.
+                        Bebas menentukan lapangan selain Volta. Wajib menuliskan nama dan alamat/deskripsi lapangan.
                       </p>
                     </button>
                   </div>
 
                   {/* Banner Penjelasan Aturan Lapangan */}
                   {isOutBasecampOnlyPackage ? (
-                    <div className="p-3.5 bg-purple-50 border border-purple-200 rounded-xl flex items-start gap-2.5 text-xs text-purple-950">
-                      <HiInformationCircle className="w-5 h-5 text-purple-700 shrink-0 mt-0.5" />
+                    <div className="p-3.5 bg-[#F6EDE7] border border-[#E0C8B8] rounded-xl flex items-start gap-2.5 text-xs text-[#493322]">
+                      <HiInformationCircle className="w-4 h-4 text-[#7C4D30] shrink-0 mt-0.5" />
                       <p>
                         <strong>Khusus Paket Out Basecamp:</strong> Paket ini dirancang khusus untuk latihan di lapangan luar pilihan Anda dan tidak berlaku di Basecamp yang disediakan Volta. Biaya sewa lapangan luar ditanggung secara mandiri oleh member.
                       </p>
                     </div>
                   ) : selectedCourtType === 'out_basecamp' ? (
-                    <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
-                      <HiInformationCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="p-3.5 bg-[#FFFBEB] border border-[#E5CFA0] rounded-xl flex items-start gap-2.5 text-xs text-[#7C5314]">
+                      <HiInformationCircle className="w-4 h-4 text-[#92400E] shrink-0 mt-0.5" />
                       <p>
-                        <strong>Catatan Out Basecamp:</strong> Anda menggunakan Paket Basecamp di lapangan luar. Sesi pelatih tetap terjamin, namun biaya sewa lapangan luar di luar dari Volta / member yang membayar pribadi sewa lapangan tersebut.
+                        <strong>Catatan Out Basecamp:</strong> Anda menggunakan Paket Basecamp di lapangan luar. Sesi pelatih tetap terjamin, namun biaya sewa lapangan luar ditanggung secara mandiri oleh member.
                       </p>
                     </div>
                   ) : null}
@@ -2226,24 +2752,24 @@ const BookingPage = () => {
 
               {/* OPSI A: PILIHAN LAPANGAN BASECAMP RESMI VOLTA */}
               {!isHeadCoachPrivate && !isHeadCoachPerf && selectedCourtType === 'basecamp' && (
-                <div className="bg-slate-50/90 rounded-2xl p-5 border border-slate-200/90 space-y-4 animate-in fade-in">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                <div className="bg-[#F7F6F2] rounded-xl p-5 border border-[rgba(24,26,24,0.09)] space-y-4 animate-in">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[rgba(24,26,24,0.08)] pb-3">
                     <div>
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      <h4 className="text-xs font-semibold text-[#181A18]">
                         Pilih Salah Satu Lapangan Basecamp
                       </h4>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Member menentukan di lapangan mana sesi latihan akan dilaksanakan:
+                      <p className="text-xs text-[#666B66] mt-0.5">
+                        Member menentukan di lapangan mana sesi latihan akan dilaksanakan
                       </p>
                     </div>
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-100 text-emerald-900 text-[11px] font-bold">
-                      <span>💡 Kapasitas:</span>
-                      <span>1 Lapangan = Maks. 2 Coach & 2 Member Berbeda</span>
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EEF4F0] border border-[#BDD3C5] text-[#163D2B] text-xs font-medium">
+                      <HiInformationCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Kapasitas: 1 Lapangan = Maks. 2 Coach &amp; 2 Member Berbeda</span>
                     </div>
                   </div>
 
                   {/* 3 Tempat Basecamp Volta (Kosek: Outdoor, Emerald: Outdoor, Karya: Indoor) */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4.5 items-stretch">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
                     {VOLTA_BASECAMP_LOCATIONS.map((loc) => {
                       const isLocationActive = loc.courts.some(
                         (c) => c.id === selectedBasecampCourt?.id
@@ -2252,30 +2778,29 @@ const BookingPage = () => {
                       return (
                         <div
                           key={loc.id}
-                          className={`rounded-2xl border p-4 sm:p-5 flex flex-col justify-between transition-all duration-200 ${
+                          className={`rounded-xl border p-4 flex flex-col justify-between transition-colors duration-150 ${
                             isLocationActive
                               ? loc.isIndoor
-                                ? 'bg-gradient-to-b from-blue-50/40 via-white to-blue-50/20 border-blue-400 ring-2 ring-blue-500/20 shadow-sm'
-                                : 'bg-gradient-to-b from-emerald-50/40 via-white to-emerald-50/20 border-emerald-500 ring-2 ring-emerald-500/20 shadow-sm'
-                              : loc.isIndoor
-                              ? 'bg-white border-blue-100 hover:border-blue-200 shadow-2xs'
-                              : 'bg-white border-slate-200/90 hover:border-slate-300 shadow-2xs'
+                                ? 'bg-[#F5F9FC] border-[#0369A1]'
+                                : 'bg-[#F4F8F5] border-[#163D2B]'
+                              : 'bg-white border-[rgba(24,26,24,0.09)] hover:border-[rgba(24,26,24,0.2)]'
                           }`}
                         >
                           {/* Bagian Atas: Kategori, Jumlah Lapangan, Nama & Deskripsi */}
                           <div>
-                            {/* Header Tag - Presisi 1 Baris & Rata Sama Tinggi di Semua Kartu */}
-                            <div className="flex items-center justify-between gap-2 mb-2.5 h-6">
+                            <div className="flex items-center justify-between gap-2 mb-3">
                               {loc.isIndoor ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-900 border border-blue-200 shadow-2xs whitespace-nowrap shrink-0">
-                                  <span>🏢 Indoor</span>
+                                <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-md bg-[#F0F7FF] text-[#075985] border border-[#0369A1]/20 whitespace-nowrap shrink-0">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#0369A1]" />
+                                  Indoor
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 shadow-2xs whitespace-nowrap shrink-0">
-                                  <span>☀️ Outdoor</span>
+                                <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-md bg-[#FFFBEB] text-[#92400E] border border-[#D97706]/20 whitespace-nowrap shrink-0">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
+                                  Outdoor
                                 </span>
                               )}
-                              <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-md whitespace-nowrap shrink-0">
+                              <span className="text-xs font-mono tabular-nums text-[#525652] bg-[#F0EEE8] px-2 py-0.5 rounded-md whitespace-nowrap shrink-0">
                                 {loc.courtCount} Lapangan
                               </span>
                             </div>
@@ -2324,9 +2849,9 @@ const BookingPage = () => {
                           </div>
 
                           {/* Bagian Bawah: Tombol Pilihan Court */}
-                          <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                              Pilih Court / Lapangan:
+                          <div className="mt-4 pt-3.5 border-t border-[rgba(24,26,24,0.08)] space-y-2">
+                            <span className="text-xs font-medium text-[#666B66] block mb-1">
+                              Pilih court / lapangan
                             </span>
 
                             {loc.courts.map((court) => {
@@ -2336,51 +2861,45 @@ const BookingPage = () => {
                                   key={court.id}
                                   type="button"
                                   onClick={() => setSelectedBasecampCourt(court)}
-                                  className={`w-full p-3 rounded-xl border text-left transition-all duration-150 flex items-center justify-between group ${
+                                  className={`w-full p-3 rounded-lg border text-left transition-colors duration-150 flex items-center justify-between cursor-pointer ${
                                     isSelected
                                       ? court.isIndoor
-                                        ? 'bg-blue-900 text-white border-blue-900 shadow-md ring-2 ring-blue-600/30'
-                                        : 'bg-emerald-800 text-white border-emerald-800 shadow-md ring-2 ring-emerald-600/30'
-                                      : 'bg-slate-50/80 hover:bg-slate-100/90 text-slate-800 border-slate-200 hover:border-slate-300'
+                                        ? 'bg-[#075985] text-white border-[#075985]'
+                                        : 'bg-[#163D2B] text-white border-[#163D2B]'
+                                      : 'bg-[#F7F6F2] hover:bg-[#F0EEE8] text-[#181A18] border-[rgba(24,26,24,0.09)]'
                                   }`}
                                 >
                                   <div className="flex items-center gap-2.5 min-w-0">
                                     <span
-                                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                      className={`w-2 h-2 rounded-full shrink-0 ${
                                         isSelected
-                                          ? 'bg-emerald-300 shadow-xs'
+                                          ? 'bg-white'
                                           : court.isIndoor
-                                          ? 'bg-blue-500'
-                                          : 'bg-emerald-500'
+                                          ? 'bg-[#0369A1]'
+                                          : 'bg-[#163D2B]'
                                       }`}
                                     />
                                     <div className="min-w-0">
-                                      <span className="font-extrabold text-xs sm:text-sm block leading-tight truncate">
+                                      <span className="font-semibold text-xs sm:text-sm block leading-tight truncate">
                                         Court {court.courtNumber || 1}
                                       </span>
                                       <span
-                                        className={`text-[10px] font-medium block mt-0.5 truncate ${
-                                          isSelected ? 'text-white/80' : 'text-slate-400'
+                                        className={`text-[11px] block mt-0.5 truncate ${
+                                          isSelected ? 'text-white/80' : 'text-[#666B66]'
                                         }`}
                                       >
-                                        Hard Court &bull; Maks. 2 Sesi
+                                        Hard court · Maks. 2 slot
                                       </span>
                                     </div>
                                   </div>
 
                                   {isSelected ? (
-                                    <span
-                                      className={`shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-2xs ${
-                                        court.isIndoor
-                                          ? 'bg-blue-800 text-blue-100 border border-blue-700'
-                                          : 'bg-emerald-700 text-emerald-100 border border-emerald-600'
-                                      }`}
-                                    >
+                                    <span className="shrink-0 text-xs font-medium px-2 py-0.5 rounded-md bg-white/15 text-white flex items-center gap-1">
                                       <HiCheck className="w-3.5 h-3.5" />
                                       <span>Terpilih</span>
                                     </span>
                                   ) : (
-                                    <span className="shrink-0 text-[10px] font-bold text-slate-600 bg-white border border-slate-200 px-2.5 py-1 rounded-lg group-hover:border-emerald-500 group-hover:text-emerald-800 group-hover:bg-emerald-50/30 transition-all shadow-2xs">
+                                    <span className="shrink-0 text-xs font-medium text-[#525652] bg-white border border-[rgba(24,26,24,0.12)] px-2.5 py-0.5 rounded-md">
                                       Pilih
                                     </span>
                                   )}
@@ -2394,101 +2913,104 @@ const BookingPage = () => {
                   </div>
 
                   {/* Summary Bar Lapangan Terpilih */}
-                  <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 text-xs text-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                  <div className="p-3.5 rounded-xl bg-white border border-[rgba(24,26,24,0.09)] text-xs text-[#525652] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 flex-wrap">
                       <div
-                        className={`w-3 h-3 rounded-full shrink-0 ${
-                          selectedBasecampCourt?.isIndoor ? 'bg-blue-500' : 'bg-emerald-500'
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                          selectedBasecampCourt?.isIndoor ? 'bg-[#0369A1]' : 'bg-[#163D2B]'
                         }`}
                       />
-                      <span className="text-slate-500">Lapangan Terpilih:</span>
-                      <strong className="text-slate-900 font-extrabold text-sm">
-                        {selectedBasecampCourt?.name}
+                      <span className="text-[#666B66]">Lapangan terpilih:</span>
+                      <strong className="text-[#181A18] font-semibold text-sm">
+                        {selectedBasecampCourt?.name || 'Belum dipilih'}
                       </strong>
-                      <span
-                        className={`text-xs font-bold px-2 py-0.5 rounded-md ${
-                          selectedBasecampCourt?.isIndoor
-                            ? 'bg-blue-100 text-blue-900 border border-blue-200'
-                            : 'bg-amber-100 text-amber-900 border border-amber-200'
-                        }`}
-                      >
-                        {selectedBasecampCourt?.isIndoor ? 'Indoor (Bebas Hujan)' : 'Outdoor (Aturan Hujan)'}
-                      </span>
+                      {selectedBasecampCourt && (
+                        <span
+                          className={`text-xs font-medium px-2 py-0.5 rounded-md ${
+                            selectedBasecampCourt?.isIndoor
+                              ? 'bg-[#F0F7FF] text-[#075985] border border-[#0369A1]/20'
+                              : 'bg-[#FFFBEB] text-[#92400E] border border-[#D97706]/20'
+                          }`}
+                        >
+                          {selectedBasecampCourt?.isIndoor ? 'Indoor (bebas hujan)' : 'Outdoor (aturan hujan)'}
+                        </span>
+                      )}
                     </div>
 
-                    <div className="text-[11px] text-slate-500 flex items-center gap-1.5 self-start sm:self-auto">
-                      <HiShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                      <span>Sistem anti-bentrok aktif (maks. 2 sesi bersamaan)</span>
+                    <div className="text-xs text-[#666B66] flex items-center gap-1.5 self-start sm:self-auto">
+                      <HiShieldCheck className="w-4 h-4 text-[#163D2B] shrink-0" />
+                      <span>
+                        {isFullCourtPackage(selectedActivePackage)
+                          ? 'Paket ini memakai 1 lapangan penuh dan tidak berbagi slot.'
+                          : 'Paket ini dapat berbagi lapangan dengan maksimal 1 booking lain.'}
+                      </span>
                     </div>
                   </div>
 
                   {/* ========================================================
                       KETENTUAN CUACA / KEBIJAKAN HUJAN LAPANGAN OUTDOOR
                       ======================================================== */}
-                  <div className="rounded-2xl p-4 bg-gradient-to-r from-amber-50/90 via-sky-50/60 to-emerald-50/70 border border-amber-200/90 space-y-3">
+                  <div className="rounded-xl p-4 bg-white border border-[rgba(24,26,24,0.09)] space-y-3">
                     <div className="flex items-start gap-3">
-                      <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs mt-0.5">
-                        <HiInformationCircle className="w-5 h-5" />
+                      <div className="w-8 h-8 rounded-lg bg-[#FFFBEB] border border-[#E5CFA0] text-[#92400E] flex items-center justify-center shrink-0 mt-0.5">
+                        <HiInformationCircle className="w-4 h-4" />
                       </div>
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h5 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                          <h5 className="text-xs sm:text-sm font-semibold text-[#181A18]">
                             Ketentuan Cuaca / Kebijakan Hujan di Lapangan Outdoor
                           </h5>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                            Khusus Kosek & Emerald
+                          <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-[#FFFBEB] text-[#92400E] border border-[#E5CFA0]">
+                            Khusus Kosek &amp; Emerald
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 leading-relaxed mt-0.5">
+                        <p className="text-xs text-[#666B66] leading-relaxed mt-0.5">
                           Jika saat member sedang bermain di lapangan outdoor tiba-tiba turun hujan, berlaku ketentuan resmi klub sebagai berikut:
                         </p>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-                      {/* Aturan 1: Hujan < 15 menit */}
-                      <div className="bg-white/95 p-3.5 rounded-xl border border-emerald-200 space-y-1.5 shadow-2xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-extrabold text-emerald-950 text-xs">1. Hujan &lt; 15 Menit</span>
-                          <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full border border-emerald-300">
-                            Free Reschedule
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="bg-[#F7F6F2] p-3.5 rounded-lg border border-[rgba(24,26,24,0.08)] space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#181A18] text-xs">1. Hujan &lt; 15 Menit</span>
+                          <span className="text-[11px] font-medium bg-[#EEF4F0] text-[#163D2B] px-2 py-0.5 rounded-md border border-[#BDD3C5]">
+                            Free reschedule
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 leading-relaxed">
-                          Jika saat latihan berlangsung di bawah 15 menit lalu turun hujan, Coach melapor dan Admin memverifikasi di sistem. <strong>Sistem otomatis mengembalikan kuota paket hari itu</strong> sehingga member dapat langsung menentukan dan membuat jadwal ulang (reschedule) secara free di web.
+                        <p className="text-xs text-[#525652] leading-relaxed">
+                          Coach melapor dan Admin memverifikasi di sistem. <strong>Sistem otomatis mengembalikan kuota paket hari itu</strong> sehingga member dapat menjadwalkan ulang secara free di web.
                         </p>
                       </div>
 
-                      {/* Aturan 2: Hujan 15 - 30 menit */}
-                      <div className="bg-white/95 p-3.5 rounded-xl border border-amber-200 space-y-1.5 shadow-2xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-extrabold text-amber-950 text-xs">2. Hujan 15 - 30 Menit</span>
-                          <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full border border-amber-300">
+                      <div className="bg-[#F7F6F2] p-3.5 rounded-lg border border-[rgba(24,26,24,0.08)] space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#181A18] text-xs">2. Hujan 15 - 30 Menit</span>
+                          <span className="text-[11px] font-medium bg-[#FFFBEB] text-[#92400E] px-2 py-0.5 rounded-md border border-[#E5CFA0]">
                             Bayar 1/2 via Admin
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 leading-relaxed">
-                          Coach melaporkan hujan di menit ke-15 sampai 30, lalu Admin memverifikasi manual. Member <strong>membayar setengah (1/2) iuran sesuai harga paket per hari secara manual melalui Admin</strong> agar kuota sesi paket hari itu dikembalikan utuh.
+                        <p className="text-xs text-[#525652] leading-relaxed">
+                          Coach melaporkan hujan di menit ke-15 sampai 30, lalu Admin memverifikasi manual. Member <strong>membayar setengah (1/2) iuran paket per hari melalui Admin</strong> agar kuota dikembalikan utuh.
                         </p>
                       </div>
 
-                      {/* Aturan 3: Hujan > 30 - 60 menit */}
-                      <div className="bg-white/95 p-3.5 rounded-xl border border-slate-200 space-y-1.5 shadow-2xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-extrabold text-slate-800 text-xs">3. Hujan &gt; 30 - 60 Menit</span>
-                          <span className="text-[10px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full border border-slate-300">
-                            Paket Hangus
+                      <div className="bg-[#F7F6F2] p-3.5 rounded-lg border border-[rgba(24,26,24,0.08)] space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#181A18] text-xs">3. Hujan &gt; 30 - 60 Menit</span>
+                          <span className="text-[11px] font-medium bg-[#F0EEE8] text-[#525652] px-2 py-0.5 rounded-md border border-[rgba(24,26,24,0.12)]">
+                            Paket hangus
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 leading-relaxed">
-                          Jika hujan turun setelah latihan berjalan di atas 30 hingga 60 menit, Coach melapor dan Admin memverifikasi. <strong>Paket sesi (per hari) yang dipakai otomatis hangus / terpakai penuh oleh sistem</strong> tanpa pengembalian kuota.
+                        <p className="text-xs text-[#525652] leading-relaxed">
+                          Jika hujan turun setelah latihan berjalan di atas 30 hingga 60 menit, <strong>paket sesi per hari yang dipakai otomatis terpakai penuh / hangus</strong> tanpa pengembalian kuota.
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 text-[11px] text-slate-700 bg-white/80 p-2.5 rounded-xl border border-blue-200">
-                      <span className="font-bold text-blue-900 shrink-0">Ingin Bebas dari Risiko Hujan?</span>
-                      <span>Pilih <strong>Lapangan Karya (Indoor)</strong> untuk berlatih dengan nyaman tanpa khawatir gangguan cuaca hujan.</span>
+                    <div className="flex items-center gap-2 text-xs text-[#525652] bg-[#F0F7FF] p-2.5 rounded-lg border border-[#0369A1]/20">
+                      <span className="font-semibold text-[#075985] shrink-0">Bebas Risiko Hujan:</span>
+                      <span>Pilih <strong>Indoor Karya</strong> untuk berlatih dengan nyaman tanpa terganggu cuaca hujan.</span>
                     </div>
                   </div>
                 </div>
@@ -2581,36 +3103,51 @@ const BookingPage = () => {
               )}
             </div>
 
+              <div className="pt-4 border-t border-slate-100 flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => goToScheduleStep(2)}
+                  className="w-full sm:w-auto px-6 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white font-bold rounded-xl text-xs sm:text-sm shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Lanjut: Tentukan Jadwal Sesi</span>
+                  <HiArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </>
+            )}
+
             {/* ========================================================
-                LANGKAH 2: PILIH PELATIH (COACH) UNTUK SESI INI
+                PAGE 3: PILIH PELATIH (COACH), CATATAN & KONFIRMASI
                 ======================================================== */}
-            <div className="space-y-4 pt-4 border-t border-slate-100">
+            {scheduleStep === 3 && (
+            <>
+            <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                    2. Pelatih (Coach) Sesi Latihan
+                    3. Pelatih (Coach) Sesi Latihan
                   </span>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {isHeadCoachPackage
                       ? 'Paket Anda didampingi langsung secara eksklusif oleh Coach Abdi (Head Coach Volta Tennis Club).'
                       : isJuniorGroupPackage
                       ? 'Khusus Junior Non-Private (Group Class), pelatih ditentukan langsung oleh Admin Volta (member tidak dapat memilih pelatih).'
-                      : 'Pilih coach yang Anda inginkan untuk mendampingi sesi kali ini. Jam latihan di bawah akan otomatis menyesuaikan jadwal coach yang Anda pilih.'}
+                      : 'Pilih coach yang tersedia sesuai lapangan dan jadwal sesi yang telah Anda tentukan.'}
                   </p>
                 </div>
                 {!isJuniorGroupPackage && !isHeadCoachPackage && (
                   <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-100 self-start sm:self-auto">
-                    {coaches.length} Pelatih Aktif
+                    {availableCoachesForSelection.length} Pelatih Tersedia
                   </span>
                 )}
               </div>
 
               {isHeadCoachPackage ? (
                 /* Card Khusus Terkunci: Head Coach Abdi */
-                <div className="rounded-2xl p-5 border-2 border-emerald-500 bg-gradient-to-r from-[#172B1F] via-[#102016] to-[#0A160F] text-white shadow-md relative overflow-hidden">
+                <div className="rounded-xl p-5 border border-[#23543D] bg-[#163D2B] text-white relative">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-4">
-                      <div className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-emerald-400 shrink-0 bg-black/40 shadow-inner">
+                      <div className="w-16 h-16 rounded-lg overflow-hidden border border-white/20 shrink-0 bg-black/30">
                         <img
                           src="/images/ratecard-headcoach.jpg"
                           alt="Coach Abdi"
@@ -2619,25 +3156,25 @@ const BookingPage = () => {
                       </div>
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                            HEAD COACH RESMI VOLTA
+                          <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-white/10 text-[#DCE7E0] border border-white/15">
+                            Head Coach resmi Volta
                           </span>
-                          <span className="text-[10px] font-bold text-amber-300 bg-amber-400/10 px-2 py-0.5 rounded-full border border-amber-400/20">
+                          <span className="text-xs font-medium text-[#FDF3D7] bg-white/10 px-2 py-0.5 rounded-md border border-white/15">
                             Juara Selekda PON Sumut
                           </span>
                         </div>
-                        <h4 className="text-base sm:text-lg font-bold text-white mt-1">
+                        <h4 className="text-base sm:text-lg font-medium text-white mt-1.5">
                           Coach Abdi (Head Coach)
                         </h4>
-                        <p className="text-xs text-emerald-200 mt-0.5">
-                          Eks Peringkat #27 Ganda Putra & #53 Tunggal Putra Indonesia &bull; Fee included: Ball, Racket & Ballboy
+                        <p className="text-xs text-[#DCE7E0] mt-0.5">
+                          Eks Peringkat #27 Ganda Putra &amp; #53 Tunggal Putra Indonesia · Termasuk bola, raket &amp; ballboy
                         </p>
                       </div>
                     </div>
 
                     <div className="shrink-0 flex items-center gap-2 self-start sm:self-auto">
-                      <span className="px-3.5 py-2 rounded-xl bg-emerald-400 text-slate-950 font-bold text-xs shadow-xs flex items-center gap-1.5">
-                        <HiCheck className="w-4 h-4 text-slate-950 stroke-[3]" />
+                      <span className="px-3 py-1.5 rounded-lg bg-[#FAF8F3] text-[#163D2B] font-medium text-xs flex items-center gap-1.5">
+                        <HiCheck className="w-4 h-4 stroke-[2.5]" />
                         <span>Head Coach Terpilih</span>
                       </span>
                     </div>
@@ -2645,113 +3182,118 @@ const BookingPage = () => {
                 </div>
               ) : isJuniorGroupPackage ? (
                 /* Card Khusus Terkunci: Junior Non-Private -> Ditentukan oleh Admin */
-                <div className="rounded-2xl p-5 border-2 border-sky-400 bg-gradient-to-r from-sky-950 via-sky-900 to-cyan-950 text-white shadow-md relative overflow-hidden">
+                <div className="rounded-xl p-5 border border-[#0369A1]/30 bg-[#102A3A] text-white relative">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-start sm:items-center gap-3.5">
-                      <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/40 text-sky-300 flex items-center justify-center shrink-0 text-xs font-bold uppercase shadow-inner">
+                      <div className="w-11 h-11 rounded-lg bg-white/10 border border-white/15 text-[#BAE6FD] flex items-center justify-center shrink-0 text-xs font-medium">
                         Junior
                       </div>
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="font-bold text-sm sm:text-base text-white">
+                          <h4 className="font-medium text-sm sm:text-base text-white">
                             Pelatih Ditentukan oleh Admin Volta
                           </h4>
-                          <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 shadow-xs">
+                          <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-white/15 text-[#FAF8F3]">
                             Junior Group Class
                           </span>
                         </div>
-                        <p className="text-xs text-sky-100/90 mt-1 max-w-2xl leading-relaxed">
-                          Untuk program <strong>Junior Non-Private</strong>, member tidak memilih pelatih. Manajemen Admin Volta akan menentukan dan menugaskan pelatih berlisensi klub yang mendampingi sesi anak pada jadwal yang dipilih.
+                        <p className="text-xs text-[#E0F2FE]/90 mt-1 max-w-2xl leading-relaxed">
+                          Untuk program <strong>Junior Non-Private</strong>, member tidak memilih pelatih. Manajemen Admin Volta akan menentukan dan menugaskan pelatih berlisensi klub pada jadwal yang dipilih.
                         </p>
                       </div>
                     </div>
 
                     <div className="shrink-0 flex items-center gap-2 self-start sm:self-auto">
-                      <span className="px-3.5 py-2 rounded-xl bg-sky-400 text-sky-950 font-bold text-xs shadow-xs flex items-center gap-1.5">
-                        <HiCheck className="w-4 h-4 stroke-[3]" />
-                        <span>Otomatis Ditugaskan Admin</span>
+                      <span className="px-3 py-1.5 rounded-lg bg-white text-[#102A3A] font-medium text-xs flex items-center gap-1.5">
+                        <HiCheck className="w-4 h-4 stroke-[2.5]" />
+                        <span>Ditugaskan Admin</span>
                       </span>
                     </div>
                   </div>
                 </div>
-              ) : coaches.length === 0 ? (
-                <div className="py-6 text-center text-slate-400 text-xs bg-slate-50 rounded-2xl border border-slate-200">
-                  Belum ada pelatih yang terdaftar. Anda dapat memilih opsi Rekomendasi Admin Volta.
+              ) : availableCoachesForSelection.length === 0 ? (
+                <div className="py-8 px-4 text-center text-[#7C5314] text-xs bg-[#FFFBEB] rounded-xl border border-[#E5CFA0] space-y-1">
+                  <p className="font-semibold text-sm">Belum Ada Pelatih yang Disediakan Admin</p>
+                  <p className="text-[#92400E]">
+                    {selectedCourtType === 'basecamp'
+                      ? `Admin belum memasukkan daftar pelatih untuk ${selectedBasecampCourt?.locationName || 'Basecamp ini'} di menu Operasional Basecamp.`
+                      : 'Admin belum memasukkan daftar pelatih di menu Operasional Basecamp sehingga belum ada pelatih yang tersedia untuk dipesan.'}
+                  </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {/* Opsi Khusus: Ditentukan oleh Admin Volta */}
                   <div
                     onClick={() => setSelectedCoachForSession(AUTO_ADMIN_COACH)}
-                    className={`col-span-1 sm:col-span-2 lg:col-span-3 rounded-2xl p-4 border-2 cursor-pointer transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group ${
+                    className={`col-span-1 sm:col-span-2 lg:col-span-3 rounded-xl p-4 border cursor-pointer transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                       selectedCoachForSession?.id === 'auto_by_admin'
-                        ? 'border-emerald-600 bg-emerald-900 text-white shadow-md ring-2 ring-emerald-500/30'
-                        : 'border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50 text-slate-900 hover:border-emerald-300'
+                        ? 'border-[#163D2B] bg-[#163D2B] text-white'
+                        : 'border-[#BDD3C5] bg-[#EEF4F0] hover:bg-[#E4EFE8] text-[#181A18]'
                     }`}
                   >
                     <div className="flex items-start sm:items-center gap-3.5">
                       <div
-                        className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 text-lg font-bold shadow-inner ${
+                        className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
                           selectedCoachForSession?.id === 'auto_by_admin'
-                            ? 'bg-emerald-800 text-amber-300'
-                            : 'bg-emerald-800 text-white'
+                            ? 'bg-white/15 text-white'
+                            : 'bg-[#163D2B] text-white'
                         }`}
                       >
-                        🌟
+                        <HiAcademicCap className="w-5 h-5" />
                       </div>
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <h4
-                            className={`font-bold text-xs sm:text-sm ${
-                              selectedCoachForSession?.id === 'auto_by_admin' ? 'text-white' : 'text-emerald-950'
+                            className={`font-semibold text-xs sm:text-sm ${
+                              selectedCoachForSession?.id === 'auto_by_admin' ? 'text-white' : 'text-[#181A18]'
                             }`}
                           >
                             Ditentukan oleh Admin Volta
                           </h4>
                           <span
-                            className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            className={`text-[11px] font-medium px-2 py-0.5 rounded-md ${
                               selectedCoachForSession?.id === 'auto_by_admin'
-                                ? 'bg-amber-400 text-slate-950'
-                                : 'bg-emerald-200 text-emerald-900'
+                                ? 'bg-white/15 text-[#DCE7E0]'
+                                : 'bg-white text-[#163D2B] border border-[#BDD3C5]'
                             }`}
                           >
-                            Rekomendasi Terbaik Klub
+                            Rekomendasi klub
                           </span>
                         </div>
                         <p
-                          className={`text-[11px] mt-0.5 leading-relaxed ${
-                            selectedCoachForSession?.id === 'auto_by_admin' ? 'text-emerald-100' : 'text-slate-600'
+                          className={`text-xs mt-0.5 leading-relaxed ${
+                            selectedCoachForSession?.id === 'auto_by_admin' ? 'text-[#DCE7E0]' : 'text-[#525652]'
                           }`}
                         >
-                          Belum tahu pelatih mana yang cocok untuk sesi ini? Manajemen Volta akan memilihkan pelatih terbaik berlisensi sesuai dengan waktu luang latihan Anda.
+                          Manajemen Volta akan memilihkan pelatih berlisensi yang tersedia sesuai dengan jadwal latihan Anda.
                         </p>
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                       <span
-                        className={`text-[11px] font-bold px-3 py-1 rounded-xl transition-all ${
+                        className={`text-xs font-medium px-3 py-1 rounded-lg transition-colors ${
                           selectedCoachForSession?.id === 'auto_by_admin'
-                            ? 'bg-amber-400 text-slate-950 font-bold'
-                            : 'bg-white text-emerald-800 border border-emerald-200'
+                            ? 'bg-[#FAF8F3] text-[#163D2B]'
+                            : 'bg-white text-[#163D2B] border border-[#BDD3C5]'
                         }`}
                       >
-                        {selectedCoachForSession?.id === 'auto_by_admin' ? '✓ Coach Terpilih' : 'Pilih Opsi Ini'}
+                        {selectedCoachForSession?.id === 'auto_by_admin' ? 'Coach Terpilih' : 'Pilih Opsi Ini'}
                       </span>
                     </div>
                   </div>
 
-                  {/* Kartu Daftar Pelatih Resmi Klub */}
-                  {coaches.map((coach) => {
+                  {/* Kartu Daftar Pelatih Resmi Klub yang Disediakan Admin */}
+                  {availableCoachesForSelection.map((coach) => {
                     const isSelected = selectedCoachForSession?.id === coach.id;
                     return (
                       <div
                         key={coach.id}
                         onClick={() => setSelectedCoachForSession(coach)}
-                        className={`rounded-2xl p-4 border-2 cursor-pointer transition-all duration-200 flex flex-col justify-between group ${
+                        className={`rounded-xl p-4 border cursor-pointer transition-colors duration-150 flex flex-col justify-between group ${
                           isSelected
-                            ? 'border-emerald-700 bg-emerald-50/40 shadow-md ring-2 ring-emerald-700/20'
-                            : 'border-slate-200 hover:border-slate-300 hover:shadow-sm bg-white'
+                            ? 'border-[#163D2B] bg-[#EEF4F0]'
+                            : 'border-[rgba(24,26,24,0.09)] hover:border-[rgba(24,26,24,0.2)] bg-white'
                         }`}
                       >
                         <div>
@@ -2796,29 +3338,51 @@ const BookingPage = () => {
                                 {coach.experience}
                               </span>
                             )}
+                            {selectedCourtType === 'basecamp' && selectedBasecampCourt && (() => {
+                              const locKey = selectedBasecampCourt.locationId || (String(selectedBasecampCourt.id || '').includes('karya') ? 'karya' : String(selectedBasecampCourt.id || '').includes('emerald') ? 'emerald' : 'kosek');
+                              const dayMap = basecampConfig?.[locKey]?.daySchedules;
+                              if (!dayMap) return null;
+                              const cid = coach.uid || coach.id;
+                              const dutyEntries = ['1', '2', '3', '4', '5', '6', '0']
+                                .filter((k) => dayMap[k]?.isOpen && (
+                                  (dayMap[k]?.coachAssignments || []).some((a) => a.coachId === cid) ||
+                                  (dayMap[k]?.coachIds || []).includes(cid)
+                                ))
+                                .map((k) => {
+                                  const asg = (dayMap[k]?.coachAssignments || []).find((a) => a.coachId === cid);
+                                  const sText = asg?.slots?.length ? ` (${asg.slots.join(', ')})` : '';
+                                  return `${dayMap[k].dayName}${sText}`;
+                                });
+                              if (dutyEntries.length === 0) return null;
+                              return (
+                                <span className="text-[9px] font-bold text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">
+                                  Jadwal: {dutyEntries.join(' • ')}
+                                </span>
+                              );
+                            })()}
                           </div>
 
                           {coach.bio && (
-                            <p className="mt-2 text-[11px] text-slate-500 line-clamp-2 italic leading-relaxed">
-                              &ldquo;{coach.bio}&rdquo;
+                            <p className="mt-2 text-xs text-[#525652] line-clamp-2 leading-relaxed">
+                              {coach.bio}
                             </p>
                           )}
                         </div>
 
-                        <div className="mt-3 pt-2.5 border-t border-slate-100">
+                        <div className="mt-3 pt-2.5 border-t border-[rgba(24,26,24,0.08)]">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedCoachForSession(coach);
                             }}
-                            className={`w-full py-1.5 rounded-xl text-[11px] font-bold transition-all ${
+                            className={`w-full py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                               isSelected
-                                ? 'bg-emerald-800 text-white shadow-xs'
-                                : 'bg-slate-100 text-slate-700 hover:bg-emerald-100/60 hover:text-emerald-900'
+                                ? 'bg-[#163D2B] text-white'
+                                : 'bg-[#F0EEE8] text-[#181A18] hover:bg-[#E4E1D8]'
                             }`}
                           >
-                            {isSelected ? '✓ Coach Terpilih' : 'Pilih Coach Ini'}
+                            {isSelected ? 'Coach Terpilih' : 'Pilih Coach Ini'}
                           </button>
                         </div>
                       </div>
@@ -2827,17 +3391,26 @@ const BookingPage = () => {
                 </div>
               )}
             </div>
+            </>
+            )}
 
             {/* ========================================================
-                LANGKAH 3: TENTUKAN TANGGAL & JAM LATIHAN
+                PAGE 2: TENTUKAN TANGGAL & JAM LATIHAN
                 ======================================================== */}
-            <div className="space-y-4 pt-4 border-t border-slate-100">
+            {scheduleStep === 2 && (
+            <>
+            <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                  3. Tentukan Tanggal & Jam Sesi Latihan
+                  2. Tentukan Tanggal &amp; Jam Sesi Latihan
                 </span>
                 <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                  Coach Terpilih: <strong>{selectedCoachForSession?.displayName || 'Ditentukan Admin'}</strong>
+                  Lapangan:{' '}
+                  <strong>
+                    {selectedCourtType === 'basecamp'
+                      ? selectedBasecampCourt?.name
+                      : (outBasecampName === 'Lainnya' ? customOutBasecampName : outBasecampName) || 'Out Basecamp'}
+                  </strong>
                 </span>
               </div>
 
@@ -2847,13 +3420,34 @@ const BookingPage = () => {
                   Pilih Tanggal
                 </label>
                 <div className="flex flex-col sm:flex-row gap-3">
-                  <input
-                    type="date"
-                    min={format(new Date(), 'yyyy-MM-dd')}
-                    value={bookingDate}
-                    onChange={(e) => setBookingDate(e.target.value)}
-                    className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
-                  />
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const datePicker = datePickerRef.current;
+                        if (typeof datePicker?.showPicker === 'function') {
+                          datePicker.showPicker();
+                        } else {
+                          datePicker?.click();
+                        }
+                      }}
+                      aria-label={`Pilih tanggal, ${format(new Date(`${bookingDate}T00:00:00`), 'dd/MM/yy')}`}
+                      className="min-w-[166px] px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white flex items-center justify-between gap-4"
+                    >
+                      <span>{format(new Date(`${bookingDate}T00:00:00`), 'dd/MM/yy')}</span>
+                      <HiCalendarDays className="w-4 h-4 text-slate-600" aria-hidden="true" />
+                    </button>
+                    <input
+                      ref={datePickerRef}
+                      type="date"
+                      min={format(new Date(), 'yyyy-MM-dd')}
+                      value={bookingDate}
+                      onChange={(e) => setBookingDate(e.target.value)}
+                      aria-label="Pilih tanggal booking"
+                      tabIndex={-1}
+                      className="absolute w-px h-px opacity-0 pointer-events-none"
+                    />
+                  </div>
                   <div className="flex items-center gap-2">
                     {[
                       { label: 'Hari Ini', val: format(new Date(), 'yyyy-MM-dd') },
@@ -2879,35 +3473,35 @@ const BookingPage = () => {
 
               {/* Informasi Jadwal Resmi Admin Volta (Khusus Lapangan Basecamp) */}
               {selectedCourtType === 'basecamp' && (
-                <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-50/90 via-teal-50/70 to-emerald-50/90 border border-emerald-200/90 space-y-3">
+                <div className="p-4 rounded-xl bg-[#EEF4F0] border border-[#BDD3C5] space-y-3">
                   <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-800 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
+                    <div className="w-8 h-8 rounded-lg bg-[#163D2B] text-white flex items-center justify-center shrink-0 mt-0.5">
                       <HiClock className="w-4 h-4" />
                     </div>
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h5 className="text-xs sm:text-sm font-bold text-emerald-950">
+                        <h5 className="text-xs sm:text-sm font-semibold text-[#181A18]">
                           Jadwal Resmi Admin Volta - {selectedBasecampCourt?.name || 'Basecamp'}
                         </h5>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-200/80 text-emerald-900 border border-emerald-300">
-                          Jadwal Ditetapkan Admin
+                        <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-white text-[#163D2B] border border-[#BDD3C5]">
+                          Ditetapkan admin
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                        Admin Volta telah menentukan jadwal hari dan jam latihan resmi di Basecamp. Anda hanya dapat memilih slot jam yang sudah disediakan di bawah ini.
+                      <p className="text-xs text-[#525652] mt-0.5 leading-relaxed">
+                        Admin Volta telah menentukan jadwal hari dan jam latihan resmi di Basecamp. Pilih slot jam yang tersedia di bawah ini.
                       </p>
                     </div>
                   </div>
 
                   {/* Rincian Aturan Jadwal Lokasi */}
                   {activeBasecampSchedule?.allRules && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-emerald-100/90 text-[11px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#BDD3C5] text-xs">
                       {activeBasecampSchedule.allRules.map((rule, idx) => (
-                        <div key={idx} className="bg-white/85 p-2 rounded-xl border border-emerald-100 flex items-center gap-2 shadow-2xs">
-                          <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0"></span>
+                        <div key={idx} className="bg-white p-2.5 rounded-lg border border-[rgba(24,26,24,0.09)] flex items-center gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#163D2B] shrink-0" />
                           <div>
-                            <span className="font-bold text-slate-900">{rule.daysText}:</span>{' '}
-                            <span className="text-emerald-800 font-semibold">{rule.timeText}</span>
+                            <span className="font-semibold text-[#181A18]">{rule.daysText}:</span>{' '}
+                            <span className="text-[#163D2B] font-mono tabular-nums font-medium">{rule.timeText}</span>
                           </div>
                         </div>
                       ))}
@@ -2920,34 +3514,34 @@ const BookingPage = () => {
               <div>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
                   <div>
-                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                      Pilih Jam Sesi Latihan (1 Sesi = 1 Jam)
+                    <label className="text-xs font-semibold text-[#181A18] block">
+                      Pilih jam sesi latihan (1 sesi = 1 jam)
                     </label>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-xs text-[#666B66] mt-0.5">
                       {selectedCourtType === 'basecamp'
                         ? activeBasecampSchedule?.isOpen
-                          ? `Jadwal operasional ${activeBasecampSchedule.dayName}: silakan pilih jam yang disediakan admin di bawah ini.`
-                          : `Lapangan ${activeBasecampSchedule?.locName} tidak beroperasi di hari ${activeBasecampSchedule?.dayName}.`
+                          ? `Jadwal operasional ${activeBasecampSchedule.dayName}: pilih jam yang disediakan admin di bawah ini.`
+                          : `Lapangan ${activeBasecampSchedule?.locName} tidak beroperasi pada ${activeBasecampSchedule?.dayName} (${formatDate(bookingDate)}).`
                         : 'Pilih rentang jam sesi latihan Anda (durasi 60 menit per sesi).'}
                     </p>
                   </div>
                   {activeBasecampSchedule?.isOpen && (
-                    <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
-                      <span className="flex items-center gap-1.5 text-emerald-800">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-                        Tersedia (Kosong)
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
+                      <span className="flex items-center gap-1.5 text-[#163D2B]">
+                        <span className="w-2 h-2 rounded-full bg-[#163D2B]" />
+                        Tersedia
                       </span>
-                      <span className="flex items-center gap-1.5 text-teal-800">
-                        <span className="w-2.5 h-2.5 rounded-full bg-teal-500"></span>
-                        1/2 Sesi (Bisa Bersama)
+                      <span className="flex items-center gap-1.5 text-[#075985]">
+                        <span className="w-2 h-2 rounded-full bg-[#0369A1]" />
+                        1 terisi, 1 tersedia
                       </span>
-                      <span className="flex items-center gap-1.5 text-amber-700">
-                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-                        Beda Lapangan
+                      <span className="flex items-center gap-1.5 text-[#92400E]">
+                        <span className="w-2 h-2 rounded-full bg-[#D97706]" />
+                        Beda lapangan
                       </span>
-                      <span className="flex items-center gap-1.5 text-red-600">
-                        <span className="w-2.5 h-2.5 rounded-full bg-red-500"></span>
-                        Penuh / Coach Sibuk
+                      <span className="flex items-center gap-1.5 text-[#B91C1C]">
+                        <span className="w-2 h-2 rounded-full bg-[#DC2626]" />
+                        Penuh / sibuk
                       </span>
                     </div>
                   )}
@@ -2955,27 +3549,27 @@ const BookingPage = () => {
 
                 {/* Jika Basecamp Tutup pada Hari yang Dipilih */}
                 {selectedCourtType === 'basecamp' && !activeBasecampSchedule?.isOpen ? (
-                  <div className="p-6 rounded-2xl bg-amber-50/90 border border-amber-300 text-center space-y-3">
-                    <div className="w-12 h-12 rounded-full bg-amber-200 text-amber-900 flex items-center justify-center mx-auto shadow-xs">
-                      <HiCalendarDays className="w-6 h-6" />
+                  <div className="p-6 rounded-xl bg-[#FFFBEB] border border-[#E5CFA0] text-center space-y-2.5">
+                    <div className="w-10 h-10 rounded-lg bg-[#FDF3D7] text-[#92400E] flex items-center justify-center mx-auto">
+                      <HiCalendarDays className="w-5 h-5" />
                     </div>
                     <div className="space-y-1">
-                      <h4 className="text-sm font-bold text-amber-950">
+                      <h4 className="text-sm font-semibold text-[#7C5314]">
                         Tidak Ada Jadwal Latihan pada Hari {activeBasecampSchedule?.dayName || 'Terpilih'} ({formatDate(bookingDate)})
                       </h4>
-                      <p className="text-xs text-amber-900 max-w-lg mx-auto leading-relaxed">
+                      <p className="text-xs text-[#92400E] max-w-lg mx-auto leading-relaxed">
                         {activeBasecampSchedule?.closedReason}
                       </p>
                     </div>
-                    <div className="pt-2">
-                      <span className="text-xs font-semibold text-slate-700 bg-white px-3.5 py-1.5 rounded-xl border border-amber-200 inline-block shadow-2xs">
-                        Silakan ubah tanggal pada pilihan di atas ke hari operasional yang tersedia.
+                    <div className="pt-1">
+                      <span className="text-xs font-medium text-[#525652] bg-white px-3 py-1.5 rounded-lg border border-[#E5CFA0] inline-block">
+                        Silakan ubah tanggal di atas ke hari operasional yang tersedia.
                       </span>
                     </div>
                   </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                    {currentAvailableSlots.map((slot) => {
+                ) : visibleAvailableSlots.length > 0 ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {visibleAvailableSlots.map((slot) => {
                       const slotEndTime = calculateEndTime(slot);
                       const status = getSlotStatus(slot);
                       const isSelected = selectedSlot === slot;
@@ -2990,36 +3584,35 @@ const BookingPage = () => {
                           onClick={() => handleSlotSelection(slot)}
                           title={
                             !isAvailable
-                              ? `${status.reason} - Klik untuk opsi ganti pelatih lain di jam ini!`
+                              ? `${status.reason} - Klik untuk opsi ganti pelatih lain di jam ini`
                               : status.reason
                           }
-                          className={`py-3 px-3 rounded-2xl text-xs font-bold transition-all border flex flex-col items-center justify-center gap-1 text-center relative ${
+                          className={`py-3 px-3 rounded-lg text-xs font-medium transition-colors duration-150 border flex flex-col items-center justify-center gap-1 text-center cursor-pointer ${
                             !isAvailable
                               ? isDifferentCourt
-                                ? 'bg-amber-50/90 border-amber-300 text-amber-900 hover:bg-amber-100 hover:border-amber-400 cursor-pointer shadow-xs hover:scale-[1.01]'
-                                : 'bg-red-50/90 border-red-300 text-red-700 hover:bg-red-100 hover:border-red-400 cursor-pointer shadow-xs hover:scale-[1.01]'
+                                ? 'bg-[#FFFBEB] border-[#E5CFA0] text-[#92400E] hover:bg-[#FEF3C7]'
+                                : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]'
                               : isSelected
-                              ? 'bg-emerald-800 text-white border-emerald-800 shadow-md ring-2 ring-emerald-600/30 scale-[1.02]'
+                              ? 'bg-[#163D2B] text-white border-[#163D2B]'
                               : isShared
-                              ? 'bg-teal-50/80 text-teal-900 border-teal-300 hover:bg-teal-100 hover:border-teal-400 cursor-pointer'
-                              : 'bg-white border-slate-200 text-slate-800 hover:border-emerald-300 hover:bg-emerald-50/30 shadow-sm cursor-pointer'
+                              ? 'bg-[#F0F7FF] text-[#075985] border-[#0369A1]/25 hover:bg-[#E0F2FE]'
+                              : 'bg-white border-[rgba(24,26,24,0.12)] text-[#181A18] hover:border-[#163D2B] hover:bg-[#F7F6F2]'
                           }`}
                         >
-                          {/* Waktu Sesi (Rentang 1 Jam Penuh) */}
                           <div className="flex items-center gap-1.5">
                             <HiClock
                               className={`w-3.5 h-3.5 shrink-0 ${
                                 !isAvailable
                                   ? isDifferentCourt
-                                    ? 'text-amber-600'
-                                    : 'text-red-500'
+                                    ? 'text-[#D97706]'
+                                    : 'text-[#DC2626]'
                                   : isSelected
-                                  ? 'text-emerald-200'
-                                  : 'text-emerald-700'
+                                  ? 'text-[#DCE7E0]'
+                                  : 'text-[#163D2B]'
                               }`}
                             />
                             <span
-                              className={`text-xs sm:text-sm font-bold tracking-tight ${
+                              className={`text-xs sm:text-sm font-mono tabular-nums font-medium ${
                                 !isAvailable && !isDifferentCourt ? 'line-through' : ''
                               }`}
                             >
@@ -3053,7 +3646,11 @@ const BookingPage = () => {
                         </button>
                       );
                     })}
-                  </div>
+                    </div>
+                  ) : (
+                    <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-600">
+                      Tidak ada jam yang dapat dipesan untuk tanggal ini. Pilih tanggal atau jam lain.
+                    </p>
                 )}
 
                 {/* Penjelasan Logika Sesi & Lapangan */}
@@ -3074,73 +3671,121 @@ const BookingPage = () => {
               </div>
             </div>
 
+              <div className="pt-4 border-t border-[rgba(24,26,24,0.08)] flex flex-col-reverse sm:flex-row items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => goToScheduleStep(1)}
+                  className="w-full sm:w-auto px-5 h-10 bg-white hover:bg-[#F0EEE8] text-[#181A18] border border-[rgba(24,26,24,0.14)] font-medium rounded-lg text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <HiArrowLeft className="w-4 h-4" />
+                  <span>Kembali ke Lapangan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goToScheduleStep(3)}
+                  className="w-full sm:w-auto px-5 h-10 bg-[#163D2B] hover:bg-[#112F21] text-white font-medium rounded-lg text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Lanjut: Pilih Pelatih</span>
+                  <HiArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </>
+            )}
+
             {/* ========================================================
-                LANGKAH 4: CATATAN TAMBAHAN (OPSIONAL)
+                CATATAN TAMBAHAN & KONFIRMASI (TAMPIL DI PAGE 3 - PELATIH)
                 ======================================================== */}
-            <div className="pt-4 border-t border-slate-100">
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                4. Catatan / Fokus Latihan untuk Coach (Opsional)
+            {scheduleStep === 3 && (
+            <>
+            <div className="pt-4 border-t border-[rgba(24,26,24,0.08)]">
+              <label className="block text-xs font-semibold text-[#181A18] mb-2">
+                Catatan / Fokus Latihan untuk Coach (Opsional)
               </label>
               <textarea
                 rows={2}
                 value={memberNotes}
                 onChange={(e) => setMemberNotes(e.target.value)}
-                placeholder="Contoh: Fokus perbaiki footwork, forehand top-spin, atau simulasi rally matchplay."
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700 bg-white"
+                placeholder="Contoh: Fokus perbaiki footwork, forehand top-spin, atau simulasi rally matchplay"
+                className="w-full px-4 py-2.5 rounded-lg border border-[rgba(24,26,24,0.14)] text-xs sm:text-sm text-[#181A18] focus:outline-none focus:border-[#163D2B] bg-white"
               />
             </div>
 
+            {!isCoachAllowedAtBasecampOnDate && (
+              <div className="p-3.5 rounded-xl bg-[#FFFBEB] border border-[#E5CFA0] text-xs text-[#7C5314] flex items-start gap-2">
+                <HiExclamationTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#92400E]" />
+                <span>
+                  Coach <strong>{selectedCoachForSession?.displayName}</strong> tidak dijadwalkan melatih di{' '}
+                  <strong>{activeBasecampSchedule?.locName}</strong> pada hari{' '}
+                  <strong>{activeBasecampSchedule?.dayName}</strong>. Silakan pilih Coach lain yang bertugas pada hari tersebut atau kembali ke Jadwal Sesi untuk memilih hari/jam lain.
+                </span>
+              </div>
+            )}
+
             {/* Tombol Submit Jadwal */}
-            <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="text-xs text-slate-500">
+            <div className="pt-4 border-t border-[rgba(24,26,24,0.08)] flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="text-xs text-[#525652]">
                 <span>Lokasi: </span>
-                <strong className="text-slate-900">
+                <strong className="text-[#181A18] font-medium">
                   {selectedCourtType === 'basecamp'
                     ? selectedBasecampCourt?.name
                     : (outBasecampName === 'Lainnya' ? customOutBasecampName : outBasecampName) || 'Out Basecamp'}
                 </strong>
                 {selectedCourtType === 'basecamp' && (
-                  <span className={`ml-1 font-bold ${selectedBasecampCourt?.isIndoor ? 'text-blue-700' : 'text-amber-800'}`}>
+                  <span className={`ml-1 font-medium ${selectedBasecampCourt?.isIndoor ? 'text-[#075985]' : 'text-[#92400E]'}`}>
                     ({selectedBasecampCourt?.isIndoor ? 'Indoor' : 'Outdoor'})
                   </span>
                 )}
-                <span> &bull; Coach: </span>
-                <strong className="text-emerald-800 font-bold">
+                <span> · Coach: </span>
+                <strong className="text-[#163D2B] font-medium">
                   {selectedCoachForSession?.displayName || 'Ditentukan Admin'}
                 </strong>
                 {selectedSlot && (
                   <>
-                    <span> &bull; Sesi: </span>
-                    <strong className="text-emerald-800 font-bold">
+                    <span> · Sesi: </span>
+                    <strong className="text-[#163D2B] font-mono tabular-nums font-medium">
                       {selectedSlot} - {calculateEndTime(selectedSlot)}
                     </strong>
                   </>
                 )}
-                <span> &bull; 1 kuota sesi akan digunakan.</span>
+                <span> · 1 kuota sesi akan digunakan.</span>
               </div>
 
-              <button
-                type="submit"
-                disabled={scheduleLoading || !selectedSlot || isSlotBooked(selectedSlot) || !selectedCoachForSession}
-                className="w-full sm:w-auto px-8 py-3 bg-emerald-800 hover:bg-emerald-900 text-white font-bold rounded-xl text-xs sm:text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                {scheduleLoading ? (
-                  <>
-                    <Spinner size="sm" />
-                    <span>Menjadwalkan Sesi...</span>
-                  </>
-                ) : (
-                  <>
-                    <HiCheckCircle className="w-5 h-5" />
-                    <span>
-                      Gunakan 1 Sesi & Jadwalkan bersama Coach{' '}
-                      {selectedCoachForSession?.displayName?.split('-')[0]?.trim() || 'Volta'}
-                    </span>
-                  </>
-                )}
-              </button>
+              <div className="flex flex-col-reverse sm:flex-row items-center gap-3 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => goToScheduleStep(2)}
+                  className="w-full sm:w-auto px-5 h-10 bg-white hover:bg-[#F0EEE8] text-[#181A18] border border-[rgba(24,26,24,0.14)] font-medium rounded-lg text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <HiArrowLeft className="w-4 h-4" />
+                  <span>Kembali</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={scheduleLoading || !selectedSlot || isSlotBooked(selectedSlot) || !selectedCoachForSession || !isCoachAllowedAtBasecampOnDate}
+                  className="w-full sm:w-auto min-h-10 px-6 py-2 bg-[#163D2B] hover:bg-[#112F21] text-white font-medium rounded-lg text-xs sm:text-sm leading-snug transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {scheduleLoading ? (
+                    <>
+                      <Spinner size="sm" />
+                      <span>Menjadwalkan Sesi...</span>
+                    </>
+                  ) : (
+                    <>
+                      <HiCheckCircle className="w-5 h-5" />
+                      <span className="text-center">
+                        Gunakan 1 sesi &amp; jadwalkan bersama{' '}
+                        {selectedCoachForSession?.displayName?.split('-')[0]?.trim() || 'Coach Volta'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
+            </>
+            )}
           </form>
+          </>
+          )}
         </div>
       )}
 
@@ -3152,45 +3797,45 @@ const BookingPage = () => {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#181A18]/50 animate-overlay"
         >
-          <div className="relative max-w-lg w-full bg-white rounded-xl p-6 sm:p-8 shadow-2xl border border-slate-200 text-slate-900 text-center animate-in zoom-in-95 duration-200">
-            <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-800 mx-auto flex items-center justify-center shadow-inner mb-4">
-              <HiClock className="w-10 h-10" />
+          <div className="relative max-w-lg w-full bg-white rounded-2xl p-6 sm:p-8 shadow-[0_16px_40px_rgba(24,26,24,0.16)] border border-[rgba(24,26,24,0.1)] text-[#181A18] text-center animate-in">
+            <div className="w-12 h-12 rounded-xl bg-[#FFFBEB] border border-[#E5CFA0] text-[#92400E] mx-auto flex items-center justify-center mb-4">
+              <HiClock className="w-6 h-6" />
             </div>
 
-            <span className="text-[11px] font-bold uppercase tracking-widest text-amber-900 bg-amber-100 border border-amber-300 px-3 py-1 rounded-full">
-              Menunggu Konfirmasi Admin
+            <span className="text-xs font-medium text-[#92400E] bg-[#FFFBEB] border border-[#E5CFA0] px-2.5 py-0.5 rounded-md">
+              Menunggu konfirmasi admin
             </span>
 
-            <h3 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight mt-3">
-              Pemesanan Paket Telah Terkirim!
+            <h3 className="text-xl font-medium text-[#181A18] tracking-tight mt-3">
+              Pemesanan Paket Terkirim
             </h3>
-            <p className="text-xs text-slate-500 mt-1.5 max-w-sm mx-auto leading-relaxed">
-              Pembayaran Anda via Virtual Account {successReceipt.paymentBank} sedang diproses oleh Admin. Begitu Admin mengonfirmasi status lunas, form jadwal latihan akan langsung muncul untuk Anda atur sendiri.
+            <p className="text-xs text-[#666B66] mt-1.5 max-w-sm mx-auto leading-relaxed">
+              Pembayaran Anda via Virtual Account {successReceipt.paymentBank} sedang diproses Admin. Setelah terverifikasi lunas, formulir penjadwalan sesi akan langsung aktif.
             </p>
 
             {/* Rincian Resi */}
-            <div className="mt-5 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-left text-xs space-y-2">
-              <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
-                <span className="text-slate-400">Paket Pelatihan</span>
-                <span className="font-bold text-slate-900 text-right">{successReceipt.packageName}</span>
+            <div className="mt-5 p-4 rounded-xl bg-[#F7F6F2] border border-[rgba(24,26,24,0.09)] text-left text-xs space-y-2">
+              <div className="flex justify-between items-center py-1 border-b border-[rgba(24,26,24,0.08)]">
+                <span className="text-[#666B66]">Paket pelatihan</span>
+                <span className="font-medium text-[#181A18] text-right">{successReceipt.packageName}</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
-                <span className="text-slate-400">Sistem Pelatih</span>
-                <span className="font-bold text-emerald-800">Dipilih saat mengatur jadwal sesi</span>
+              <div className="flex justify-between items-center py-1 border-b border-[rgba(24,26,24,0.08)]">
+                <span className="text-[#666B66]">Sistem pelatih</span>
+                <span className="font-medium text-[#163D2B]">Dipilih saat atur jadwal</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
-                <span className="text-slate-400">Jumlah Kuota</span>
-                <span className="font-bold text-slate-900">{successReceipt.sessionCount} Sesi Latihan</span>
+              <div className="flex justify-between items-center py-1 border-b border-[rgba(24,26,24,0.08)]">
+                <span className="text-[#666B66]">Jumlah kuota</span>
+                <span className="font-mono tabular-nums font-medium text-[#181A18]">{successReceipt.sessionCount} sesi latihan</span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
-                <span className="text-slate-400">Total Nominal</span>
-                <span className="font-bold text-emerald-800">{formatCurrency(successReceipt.paidAmount)}</span>
+              <div className="flex justify-between items-center py-1 border-b border-[rgba(24,26,24,0.08)]">
+                <span className="text-[#666B66]">Total nominal</span>
+                <span className="font-mono tabular-nums font-semibold text-[#163D2B]">{formatCurrency(successReceipt.paidAmount)}</span>
               </div>
               <div className="flex justify-between items-center py-1">
-                <span className="text-slate-400">No. Virtual Account</span>
-                <span className="font-mono font-bold text-slate-800">{successReceipt.vaNumber}</span>
+                <span className="text-[#666B66]">No. Virtual Account</span>
+                <span className="font-mono tabular-nums font-medium text-[#181A18]">{successReceipt.vaNumber}</span>
               </div>
             </div>
 
@@ -3198,11 +3843,11 @@ const BookingPage = () => {
             <div className="mt-6 flex flex-col gap-2.5">
               <a
                 href={`https://wa.me/6282176938986?text=${encodeURIComponent(
-                  `Halo Admin Volta Tennis Club, saya ingin mengirimkan bukti transfer pembayaran paket latihan:\n\n- Nama: ${userProfile?.displayName || 'Member'}\n- Paket: ${successReceipt.packageName}\n- Nominal: ${formatCurrency(successReceipt.paidAmount)}\n- Bank: ${successReceipt.paymentBank}\n- No. VA: ${successReceipt.vaNumber}\n\nBerikut saya kirimkan bukti pembayarannya. Mohon dibantu verifikasi. Terima kasih!`
+                  `Halo Admin Volta Tennis Club, saya ingin mengirimkan bukti transfer pembayaran paket latihan:\n\n- Nama: ${userProfile?.displayName || 'Member'}\n- Paket: ${successReceipt.packageName}\n- Nominal: ${formatCurrency(successReceipt.paidAmount)}\n- Bank: ${successReceipt.paymentBank}\n- No. VA: ${successReceipt.vaNumber}\n\nBerikut saya kirimkan bukti pembayarannya. Mohon dibantu verifikasi. Terima kasih.`
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-3 bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs sm:text-sm rounded-lg shadow-sm transition-colors flex items-center justify-center gap-2"
+                className="w-full h-10 bg-[#163D2B] hover:bg-[#112F21] text-white font-medium text-xs sm:text-sm rounded-lg transition-colors flex items-center justify-center gap-2"
               >
                 <HiChatBubbleLeftRight className="w-4 h-4" />
                 <span>Kirim Bukti Transfer via WhatsApp Admin</span>
@@ -3215,9 +3860,9 @@ const BookingPage = () => {
                     setSuccessReceipt(null);
                     setViewMode('pending');
                   }}
-                  className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm rounded-lg transition-colors flex items-center justify-center gap-2"
+                  className="w-full h-9 bg-[#F0EEE8] hover:bg-[#E4E1D8] text-[#181A18] font-medium text-xs sm:text-sm rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <HiCheckBadge className="w-4 h-4 text-emerald-700" />
+                  <HiCheckBadge className="w-4 h-4 text-[#163D2B]" />
                   <span>Lihat Status Pemesanan</span>
                 </button>
 
@@ -3227,7 +3872,7 @@ const BookingPage = () => {
                     setSuccessReceipt(null);
                     navigate('/dashboard/my-bookings');
                   }}
-                  className="w-full py-2.5 bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 font-bold text-xs sm:text-sm rounded-lg transition-colors"
+                  className="w-full h-9 bg-white text-[#525652] hover:bg-[#F7F6F2] border border-[rgba(24,26,24,0.12)] font-medium text-xs sm:text-sm rounded-lg transition-colors cursor-pointer"
                 >
                   Ke Sesi Latihan Saya
                 </button>
@@ -3241,46 +3886,46 @@ const BookingPage = () => {
       {/* MODAL OPSIONAL: PILIH PELATIH LAIN KARENA JAM BENTROK / SIBUK      */}
       {/* =================================================================== */}
       {alternativeModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
-          <div className="bg-white rounded-xl max-w-xl w-full shadow-2xl border border-slate-100 overflow-hidden my-8">
+        <div className="fixed inset-0 z-50 bg-[#181A18]/50 flex items-center justify-center p-4 overflow-y-auto animate-overlay">
+          <div className="bg-white rounded-2xl max-w-xl w-full shadow-[0_16px_40px_rgba(24,26,24,0.16)] border border-[rgba(24,26,24,0.1)] overflow-hidden my-8 animate-in">
             {/* Modal Header */}
-            <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white p-6 relative">
+            <div className="bg-[#163D2B] text-white p-6 relative">
               <button
                 type="button"
                 onClick={() => setAlternativeModal(null)}
-                className="absolute top-5 right-5 text-white/70 hover:text-white p-1.5 rounded-full hover:bg-white/10 transition-colors"
+                className="absolute top-5 right-5 w-8 h-8 rounded-lg text-white/75 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
                 title="Tutup"
               >
-                <HiXMark className="w-6 h-6" />
+                <HiXMark className="w-5 h-5" />
               </button>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-emerald-200 text-xs font-semibold mb-2 backdrop-blur-sm">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-white/10 text-[#DCE7E0] text-xs font-mono tabular-nums font-medium mb-2">
                 <HiClock className="w-3.5 h-3.5" />
                 <span>Pukul {alternativeModal.slot} - {calculateEndTime(alternativeModal.slot)}</span>
               </div>
-              <h3 className="text-xl font-bold tracking-tight text-white">
+              <h3 className="text-xl font-medium tracking-tight text-white">
                 Tetap Ingin Main Jam {alternativeModal.slot}?
               </h3>
-              <p className="text-xs sm:text-sm text-emerald-100/90 mt-1">
+              <p className="text-xs sm:text-sm text-[#DCE7E0] mt-1">
                 {selectedCoachForSession?.displayName || 'Coach pilihan Anda'}{' '}
                 {alternativeModal.status.badgeText === 'Beda Lapangan'
                   ? 'sedang bertugas di lapangan berbeda pada jam berdekatan.'
                   : 'sedang melatih member lain di jam ini.'}{' '}
-                Pilih pelatih lain yang tersedia agar Anda tetap bisa bermain!
+                Pilih pelatih lain yang tersedia untuk jam tersebut.
               </p>
             </div>
 
             {/* Modal Body */}
             <div className="p-6 space-y-5 max-h-[65vh] overflow-y-auto">
               {/* Alert Status Coach Saat Ini */}
-              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-900">
-                <HiExclamationTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="p-3.5 rounded-xl bg-[#FFFBEB] border border-[#E5CFA0] flex items-start gap-3 text-xs text-[#7C5314]">
+                <HiExclamationTriangle className="w-4 h-4 text-[#92400E] shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold">
+                  <p className="font-semibold">
                     {alternativeModal.status.badgeText === 'Beda Lapangan'
                       ? 'Kendala Kontinuitas Lapangan'
                       : 'Jadwal Coach Sudah Terisi'}
                   </p>
-                  <p className="text-amber-800 mt-0.5">
+                  <p className="text-[#92400E] mt-0.5">
                     {alternativeModal.status.reason}
                   </p>
                 </div>
@@ -3289,11 +3934,11 @@ const BookingPage = () => {
               {/* Opsi Pelatih Alternatif yang Kosong */}
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Pelatih yang Siap Melatih Anda Jam {alternativeModal.slot}
+                  <h4 className="text-xs font-semibold text-[#525652]">
+                    Pelatih siap melatih jam {alternativeModal.slot}
                   </h4>
-                  <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                    {alternativeModal.alternatives.length} Tersedia
+                  <span className="text-xs font-mono tabular-nums font-medium text-[#163D2B] bg-[#EEF4F0] px-2.5 py-0.5 rounded-md border border-[#BDD3C5]">
+                    {alternativeModal.alternatives.length} tersedia
                   </span>
                 </div>
 
@@ -3304,26 +3949,26 @@ const BookingPage = () => {
                       return (
                         <div
                           key={coachKey}
-                          className="p-3.5 rounded-2xl border border-slate-200 hover:border-emerald-500 bg-slate-50/50 hover:bg-emerald-50/30 transition-all flex items-center justify-between gap-3 group"
+                          className="p-3.5 rounded-xl border border-[rgba(24,26,24,0.09)] hover:border-[#163D2B]/40 bg-[#F7F6F2] transition-colors flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <Avatar
                               src={altCoach.photoURL}
                               name={altCoach.displayName || altCoach.name}
                               size="md"
-                              className="shrink-0 ring-2 ring-emerald-500/30"
+                              className="shrink-0"
                             />
                             <div className="min-w-0">
-                              <h5 className="text-sm font-bold text-slate-900 truncate group-hover:text-emerald-900">
+                              <h5 className="text-sm font-semibold text-[#181A18] truncate">
                                 {altCoach.displayName || altCoach.name}
                               </h5>
-                              <p className="text-xs text-slate-500 truncate">
+                              <p className="text-xs text-[#666B66] truncate">
                                 {altCoach.specialty || altCoach.experience || 'Pelatih Berlisensi Volta'}
                               </p>
                               <div className="flex items-center gap-1.5 mt-1">
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full">
-                                  <HiCheckCircleSolid className="w-3 h-3 text-emerald-600" />
-                                  Kosong di Jam {alternativeModal.slot}
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#163D2B] bg-[#EEF4F0] px-2 py-0.5 rounded-md">
+                                  <HiCheckCircleSolid className="w-3 h-3 text-[#163D2B]" />
+                                  Kosong jam {alternativeModal.slot}
                                 </span>
                               </div>
                             </div>
@@ -3335,11 +3980,11 @@ const BookingPage = () => {
                               setSelectedCoachForSession(altCoach);
                               setSelectedSlot(alternativeModal.slot);
                               setScheduleSuccessMsg(
-                                `✓ Berhasil beralih ke ${altCoach.displayName || altCoach.name} untuk sesi pukul ${alternativeModal.slot} - ${calculateEndTime(alternativeModal.slot)}. Silakan simpan jadwal latihan Anda.`
+                                `Berhasil beralih ke ${altCoach.displayName || altCoach.name} untuk sesi pukul ${alternativeModal.slot} - ${calculateEndTime(alternativeModal.slot)}. Silakan simpan jadwal latihan Anda.`
                               );
                               setAlternativeModal(null);
                             }}
-                            className="shrink-0 px-4 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
+                            className="shrink-0 h-9 px-3.5 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
                           >
                             <span>Pilih Coach Ini</span>
                             <HiArrowRight className="w-3.5 h-3.5" />
@@ -3349,13 +3994,16 @@ const BookingPage = () => {
                     })}
                   </div>
                 ) : (
-                  <div className="p-4 rounded-2xl bg-slate-100 border border-slate-200 text-center text-xs text-slate-600">
-                    Tidak ada pelatih spesifik yang kosong di jam ini. Anda dapat memilih opsi Rekomendasi Admin di bawah.
+                  <div className="p-4 rounded-xl bg-[#F0EEE8] border border-[rgba(24,26,24,0.09)] text-center text-xs text-[#525652]">
+                    {isHeadCoachPackage
+                      ? 'Paket Head Coach hanya dapat dijadwalkan bersama Coach Abdi. Silakan pilih jam atau lapangan lain.'
+                      : 'Tidak ada pelatih spesifik yang kosong di jam ini. Anda dapat memilih opsi Rekomendasi Admin di bawah.'}
                   </div>
                 )}
               </div>
 
               {/* Opsi Rekomendasi Admin Volta */}
+              {!isHeadCoachPackage && (
               <div className="p-3.5 rounded-lg border border-dashed border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50 transition-colors flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-md bg-[#163D2B] text-white flex items-center justify-center shrink-0 font-bold text-xs">
@@ -3385,6 +4033,7 @@ const BookingPage = () => {
                   Pilih Opsi Admin
                 </button>
               </div>
+              )}
 
               {/* Opsi Alternatif Lapangan jika Lapangan Penuh (2/2 kapasitas) */}
               {alternativeModal.alternativeCourts && alternativeModal.alternativeCourts.length > 0 && (

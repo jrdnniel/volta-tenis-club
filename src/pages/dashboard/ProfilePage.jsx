@@ -78,7 +78,7 @@ const ProfilePage = () => {
       // 2. Simpan permanen ke database MySQL
       await updateProfilePhoto(photoURL);
 
-      setPhotoSuccessMsg('Foto profil berhasil diperbarui!');
+      setPhotoSuccessMsg('Foto profil berhasil diperbarui');
       setTimeout(() => setPhotoSuccessMsg(''), 5000);
     } catch (err) {
       console.error('Error saat memperbarui foto profil:', err);
@@ -157,35 +157,28 @@ const ProfilePage = () => {
   const RoleIcon = currentRole.icon;
 
   return (
-    <div className="space-y-8 max-w-6xl mx-auto pb-16 font-sans">
-      {/* ========================================================
-          HEADER UTAMA (Identik dengan format Rate Card, Pelatih, Pesan Latihan)
-          ======================================================== */}
+    <div className="space-y-6 max-w-6xl mx-auto pb-16">
       <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-            Profil & Akun
+          <h1 className="text-2xl sm:text-3xl font-medium text-[#181A18] tracking-tight">
+            Profil &amp; Akun
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
+          <p className="text-sm text-[#666B66] mt-1 max-w-2xl leading-relaxed">
             Kelola foto profil, data kontak, dan identitas keanggotaan Anda di Volta Tenis Club.
           </p>
         </div>
 
-        {/* Status Peran Pengguna */}
-        <div className="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 rounded-xl text-xs font-bold text-slate-700 self-start md:self-auto border border-slate-200/80 shadow-2xs">
-          <RoleIcon className="w-4 h-4 text-emerald-700" />
-          <span>Peran: <strong className="text-slate-900">{currentRole.label}</strong></span>
+        <div className="inline-flex items-center gap-2 px-3.5 h-9 bg-[#F0EEE8] rounded-lg text-xs font-medium text-[#525652] self-start md:self-auto border border-[rgba(24,26,24,0.09)]">
+          <RoleIcon className="w-4 h-4 text-[#163D2B]" />
+          <span>Peran: <strong className="text-[#181A18] font-medium">{currentRole.label}</strong></span>
         </div>
       </div>
 
-      {/* ========================================================
-          KARTU 1: FOTO PROFIL & IDENTITAS UTAMA (CLUB PASS STYLE)
-          ======================================================== */}
-      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
-        {/* Header Visual Gradasi Khas Klub */}
-        <div className="h-20 bg-gradient-to-r from-[#F4F1EA] via-[#EAE5D9] to-[#E2DDD0] px-6 py-4 flex justify-end items-start gap-2">
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 backdrop-blur-xs text-xs font-semibold text-slate-700 shadow-2xs">
-            <HiCheckBadge className="w-3.5 h-3.5 text-emerald-700" />
+      {/* Kartu 1: Foto Profil & Identitas Utama */}
+      <div className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] shadow-[0_1px_2px_rgba(24,26,24,0.04)] overflow-hidden">
+        <div className="h-20 bg-[#F0EEE8] border-b border-[rgba(24,26,24,0.08)] px-6 py-4 flex justify-end items-start gap-2">
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white text-xs font-medium text-[#525652] border border-[rgba(24,26,24,0.09)]">
+            <HiCheckBadge className="w-3.5 h-3.5 text-[#163D2B]" />
             <span>
               {userProfile?.role === 'coach'
                 ? 'Pelatih Terdaftar Volta'
@@ -195,18 +188,16 @@ const ProfilePage = () => {
             </span>
           </span>
 
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 backdrop-blur-xs text-xs font-bold text-emerald-800 border border-emerald-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EEF4F0] text-xs font-medium text-[#163D2B] border border-[#BDD3C5]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#163D2B]" />
             <span>Akun Aktif</span>
           </span>
         </div>
 
-        {/* Konten Foto & Data Utama */}
-        <div className="px-6 -mt-11 pb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-5">
+        <div className="px-6 -mt-10 pb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-5">
           <div className="flex flex-col sm:flex-row items-center sm:items-end gap-4 sm:gap-5">
-            {/* Avatar Bulat dengan Tombol Kamera */}
             <div className="relative group shrink-0">
-              <div className="relative w-24 h-24 rounded-full ring-4 ring-white shadow-md overflow-hidden bg-white flex items-center justify-center">
+              <div className="relative w-24 h-24 rounded-full ring-4 ring-white overflow-hidden bg-white flex items-center justify-center border border-[rgba(24,26,24,0.09)]">
                 <Avatar
                   src={userProfile?.photoURL}
                   name={userProfile?.displayName}
@@ -215,26 +206,24 @@ const ProfilePage = () => {
                 />
 
                 {photoUploading && (
-                  <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-xs flex flex-col items-center justify-center text-white z-20">
+                  <div className="absolute inset-0 bg-[#181A18]/65 flex flex-col items-center justify-center text-white z-20">
                     <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin mb-1" />
-                    <span className="text-[9px] font-bold">Menyimpan...</span>
+                    <span className="text-[11px] font-medium">Menyimpan</span>
                   </div>
                 )}
               </div>
 
-              {/* Tombol Kamera Cepat */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={photoUploading}
                 title="Ganti Foto Profil"
-                className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-emerald-800 text-white flex items-center justify-center shadow-md hover:bg-emerald-900 active:scale-95 transition-all border-2 border-white disabled:opacity-50 cursor-pointer"
+                className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#163D2B] text-white flex items-center justify-center hover:bg-[#112F21] active:scale-[0.98] transition-colors border-2 border-white disabled:opacity-50 cursor-pointer"
               >
                 <HiCamera className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Hidden File Input */}
             <input
               ref={fileInputRef}
               type="file"
@@ -243,10 +232,9 @@ const ProfilePage = () => {
               onChange={handleFileSelect}
             />
 
-            {/* Nama & Email */}
             <div className="text-center sm:text-left sm:pt-12 sm:pb-1 space-y-1">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight capitalize">
+                <h2 className="text-xl sm:text-2xl font-medium text-[#181A18] tracking-tight capitalize">
                   {userProfile?.displayName || 'Pengguna Volta'}
                 </h2>
                 <Badge color={currentRole.color} className="inline-flex items-center gap-1 font-bold text-xs py-0.5 px-2.5">
@@ -354,7 +342,7 @@ const ProfilePage = () => {
 
             {/* Nomor WhatsApp / HP */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+              <label className="block text-xs font-semibold text-[#525652] mb-2">
                 No. WhatsApp / Telepon
               </label>
               <div className="relative">
@@ -363,9 +351,9 @@ const ProfilePage = () => {
                   value={formData.phone}
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                   placeholder="Contoh: 081234567890"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 transition-all shadow-2xs"
+                  className="w-full pl-10 pr-4 h-10 rounded-lg border border-[rgba(24,26,24,0.14)] bg-white text-sm font-medium text-[#181A18] placeholder-[#666B66] focus:outline-none focus:border-[#163D2B] transition-colors"
                 />
-                <HiPhone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                <HiPhone className="w-4 h-4 text-[#666B66] absolute left-3.5 top-3" />
               </div>
             </div>
           </div>
@@ -373,30 +361,30 @@ const ProfilePage = () => {
           {/* Email (Readonly) & Peran Akun */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
-                Email Terdaftar (Akun Login)
+              <label className="block text-xs font-semibold text-[#666B66] mb-2">
+                Email terdaftar (akun login)
               </label>
               <div className="relative">
                 <input
                   type="email"
                   disabled
                   value={userProfile?.email || ''}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-500 cursor-not-allowed font-medium select-none"
+                  className="w-full pl-10 pr-4 h-10 rounded-lg border border-[rgba(24,26,24,0.09)] bg-[#F7F6F2] text-sm text-[#666B66] cursor-not-allowed font-medium select-none"
                 />
-                <HiLockClosed className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                <HiLockClosed className="w-4 h-4 text-[#666B66] absolute left-3.5 top-3" />
               </div>
-              <span className="text-xs text-slate-400 mt-1 block">
+              <span className="text-xs text-[#666B66] mt-1 block">
                 Email terikat langsung dengan akun autentikasi Anda.
               </span>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
-                Peran Pengguna
+              <label className="block text-xs font-semibold text-[#666B66] mb-2">
+                Peran pengguna
               </label>
-              <div className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700 flex items-center justify-between">
+              <div className="w-full px-4 h-10 rounded-lg border border-[rgba(24,26,24,0.09)] bg-[#F7F6F2] text-sm font-medium text-[#181A18] flex items-center justify-between">
                 <span>{currentRole.label}</span>
-                <span className="text-xs text-slate-400 uppercase tracking-wider font-bold">
+                <span className="text-xs text-[#666B66] font-mono">
                   {userProfile?.role}
                 </span>
               </div>
@@ -405,48 +393,48 @@ const ProfilePage = () => {
 
           {/* FIELD KHUSUS ROLE: COACH */}
           {userProfile?.role === ROLES.COACH && (
-            <div className="space-y-5 pt-4 border-t border-slate-100">
+            <div className="space-y-5 pt-4 border-t border-[rgba(24,26,24,0.08)]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                    Spesialisasi Pelatihan
+                  <label className="block text-xs font-semibold text-[#525652] mb-2">
+                    Spesialisasi pelatihan
                   </label>
                   <input
                     type="text"
                     value={formData.specialty}
                     onChange={(e) => setFormData({ ...formData, specialty: e.target.value })}
                     placeholder="Contoh: Servis & Voli, Junior Development"
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 transition-all shadow-2xs"
+                    className="w-full px-4 h-10 rounded-lg border border-[rgba(24,26,24,0.14)] bg-white text-sm font-medium text-[#181A18] placeholder-[#666B66] focus:outline-none focus:border-[#163D2B] transition-colors"
                   />
-                  <span className="text-xs text-slate-400 mt-1 block">
-                    Akan ditampilkan pada kartu pemilihan coach saat member memesan latihan.
+                  <span className="text-xs text-[#666B66] mt-1 block">
+                    Ditampilkan pada kartu pemilihan coach saat member memesan latihan.
                   </span>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                    Pengalaman Melatih
+                  <label className="block text-xs font-semibold text-[#525652] mb-2">
+                    Pengalaman melatih
                   </label>
                   <input
                     type="text"
                     value={formData.experienceYears}
                     onChange={(e) => setFormData({ ...formData, experienceYears: e.target.value })}
                     placeholder="Contoh: 5 Tahun / Mantan Atlet Daerah"
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 transition-all shadow-2xs"
+                    className="w-full px-4 h-10 rounded-lg border border-[rgba(24,26,24,0.14)] bg-white text-sm font-medium text-[#181A18] placeholder-[#666B66] focus:outline-none focus:border-[#163D2B] transition-colors"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                  Bio / Profil Singkat Pelatih
+                <label className="block text-xs font-semibold text-[#525652] mb-2">
+                  Bio / profil singkat pelatih
                 </label>
                 <textarea
                   rows={3}
                   value={formData.bio}
                   onChange={(e) => setFormData({ ...formData, bio: e.target.value })}
-                  placeholder="Ceritakan latar belakang kepelatihan dan filosofi mengajar Anda..."
-                  className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-1 focus:ring-emerald-700 resize-none font-medium shadow-2xs"
+                  placeholder="Ceritakan latar belakang kepelatihan dan filosofi mengajar Anda"
+                  className="w-full px-4 py-3 rounded-lg border border-[rgba(24,26,24,0.14)] bg-white text-sm text-[#181A18] placeholder-[#666B66] focus:outline-none focus:border-[#163D2B] resize-none transition-colors"
                 />
               </div>
             </div>
@@ -457,7 +445,7 @@ const ProfilePage = () => {
             <button
               type="submit"
               disabled={savingDetails || photoUploading}
-              className="inline-flex items-center gap-2 px-8 py-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-sm font-bold shadow-xs hover:shadow transition-all disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-2 px-6 h-10 bg-[#163D2B] hover:bg-[#112F21] text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
             >
               {savingDetails ? (
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />

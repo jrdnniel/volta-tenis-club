@@ -1,16 +1,19 @@
 const variants = {
-  primary: 'bg-emerald-800 hover:bg-emerald-900 text-white',
-  secondary: 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-300',
-  danger: 'bg-red-600 hover:bg-red-700 text-white',
-  ghost: 'bg-transparent hover:bg-slate-100 text-slate-700',
-  success: 'bg-court-700 hover:bg-court-800 text-white',
-  cta: 'bg-clay-600 hover:bg-clay-700 text-white',
+  primary: 'bg-[#163D2B] hover:bg-[#113021] text-white border border-transparent',
+  secondary:
+    'bg-white hover:bg-[#F0EEE8] text-[#181A18] border border-[rgba(24,26,24,0.14)]',
+  outline:
+    'bg-white hover:bg-[#F0EEE8] text-[#181A18] border border-[rgba(24,26,24,0.14)]',
+  danger: 'bg-[#DC2626] hover:bg-[#B91C1C] text-white border border-transparent',
+  ghost: 'bg-transparent hover:bg-[#F0EEE8] text-[#181A18] border border-transparent',
+  success: 'bg-[#15803D] hover:bg-[#166534] text-white border border-transparent',
+  cta: 'bg-[#5C412B] hover:bg-[#493322] text-white border border-transparent',
 };
 
 const sizes = {
-  sm: 'px-3 py-1.5 text-xs',
-  md: 'px-4 py-2 text-xs sm:text-sm',
-  lg: 'px-6 py-2.5 text-sm sm:text-base',
+  sm: 'h-8 px-3 text-xs',
+  md: 'h-9 px-4 text-xs sm:text-sm',
+  lg: 'h-11 px-5 text-sm',
 };
 
 const Button = ({
@@ -31,18 +34,18 @@ const Button = ({
       onClick={onClick}
       disabled={disabled || loading}
       className={`
-        inline-flex items-center justify-center gap-2 rounded-lg font-semibold
-        transition-colors duration-200
-        focus:outline-none focus:ring-1 focus:ring-emerald-700
-        disabled:opacity-50 disabled:cursor-not-allowed
-        ${variants[variant]} ${sizes[size]} ${className}
+        inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap
+        transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]
+        active:scale-[0.98]
+        disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 cursor-pointer
+        ${variants[variant] || variants.primary} ${sizes[size] || sizes.md} ${className}
       `}
       {...props}
     >
       {loading ? (
-        <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+        <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin shrink-0" />
       ) : Icon ? (
-        <Icon className="w-4 h-4" />
+        <Icon className="w-4 h-4 shrink-0" />
       ) : null}
       {children}
     </button>

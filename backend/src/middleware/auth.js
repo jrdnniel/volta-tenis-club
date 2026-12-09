@@ -1,7 +1,11 @@
 import jwt from 'jsonwebtoken';
 import { query } from '../config/db.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'volta_tenis_club_dev_secret_key';
+const JWT_SECRET = String(process.env.JWT_SECRET || '').trim();
+
+if (JWT_SECRET.length < 32) {
+  throw new Error('JWT_SECRET wajib diatur dan memiliki minimal 32 karakter.');
+}
 
 export const signToken = (user) => {
   return jwt.sign(

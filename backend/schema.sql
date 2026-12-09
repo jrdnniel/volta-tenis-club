@@ -198,6 +198,7 @@ CREATE TABLE IF NOT EXISTS `bookings` (
   `package_doc_id` VARCHAR(128) NULL,
   `package_id` VARCHAR(128) NULL,
   `package_name` VARCHAR(255) NULL,
+  `junior_group_session_id` VARCHAR(128) NULL,
   `coach_id` VARCHAR(128) NULL,
   `coach_name` VARCHAR(255) NULL,
   `coach_email` VARCHAR(255) NULL,
@@ -250,7 +251,26 @@ CREATE TABLE IF NOT EXISTS `bookings` (
   KEY `idx_bookings_date_status` (`date`, `status`),
   KEY `idx_bookings_user` (`user_id`),
   KEY `idx_bookings_coach` (`coach_id`),
-  KEY `idx_bookings_court` (`court_id`)
+  KEY `idx_bookings_court` (`court_id`),
+  KEY `idx_bookings_junior_group_session` (`junior_group_session_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `junior_group_sessions` (
+  `id` VARCHAR(128) NOT NULL,
+  `session_date` VARCHAR(10) NOT NULL,
+  `start_time` VARCHAR(10) NOT NULL,
+  `end_time` VARCHAR(10) NOT NULL,
+  `venue_name` VARCHAR(255) NOT NULL,
+  `coach_id` VARCHAR(128) NOT NULL,
+  `coach_name` VARCHAR(255) NOT NULL,
+  `capacity` TINYINT UNSIGNED NOT NULL DEFAULT 13,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'open',
+  `created_by` VARCHAR(128) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_junior_group_sessions_date_status` (`session_date`, `status`),
+  KEY `idx_junior_group_sessions_coach` (`coach_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `coach_schedules` (

@@ -37,6 +37,7 @@ const MembersPage = () => {
   const [members, setMembers] = useState([]);
   const [packages, setPackages] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [actionLoading, setActionLoading] = useState(null);
 
@@ -46,6 +47,7 @@ const MembersPage = () => {
 
   const fetchData = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const [membersData, packagesData] = await Promise.all([
         getAllMembers(),
@@ -55,6 +57,7 @@ const MembersPage = () => {
       setPackages(packagesData);
     } catch (err) {
       console.error('Error fetching members or packages:', err);
+      setLoadError(err?.message || 'Gagal memuat data anggota dan paket.');
     } finally {
       setLoading(false);
     }
@@ -196,7 +199,7 @@ const MembersPage = () => {
   const totalMembersCount = members.length;
   const membersWithActivePkg = members.filter((m) => getMemberPackageInfo(m.uid).hasActive).length;
   const expiringMembersCount = members.filter((m) => getMemberPackageInfo(m.uid).hasExpiring).length;
-  const totalCompletedSessionsAll = packages.reduce((acc, p) => {
+  const totalUsedSessionsAll = packages.reduce((acc, p) => {
     const tot = p.sessionCount || 1;
     const rem = p.remainingSessions ?? tot;
     return acc + Math.max(0, tot - rem);
@@ -227,15 +230,15 @@ const MembersPage = () => {
   }
 
   return (
-    <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header Halaman */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-            Kelola Anggota & Sesi Paket
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[#181A18] tracking-tight">
+            Kelola Anggota &amp; Sesi Paket
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
-            Pantau progres sesi latihan member yang telah diselesaikan, sisa kuota paket, dan kirimkan pengingat saat paket member hampir habis.
+          <p className="text-sm text-[#525652] mt-1 max-w-2xl leading-relaxed">
+            Pantau kuota sesi yang telah digunakan, sisa paket, dan kirimkan pengingat saat kuota member hampir habis.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -250,75 +253,84 @@ const MembersPage = () => {
         </div>
       </div>
 
+      {loadError && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {loadError}
+          <button type="button" onClick={fetchData} className="ml-3 font-semibold underline">
+            Coba lagi
+          </button>
+        </div>
+      )}
+
       {/* Ringkasan Statistik 4 Kartu */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Anggota */}
-        <div className="bg-white p-5 rounded-xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+        <div className="bg-white p-5 rounded-xl border border-[rgba(24,26,24,0.09)] shadow-[0_1px_2px_rgba(24,26,24,0.04)] flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Total Anggota</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">{totalMembersCount}</p>
-            <p className="text-xs text-slate-500 mt-0.5">Terdaftar dalam klub</p>
+            <p className="text-xs font-medium text-[#666B66]">Total Anggota</p>
+            <p className="text-2xl font-mono font-semibold tabular-nums text-[#181A18] mt-1">{totalMembersCount}</p>
+            <p className="text-xs text-[#666B66] mt-0.5">Terdaftar dalam klub</p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600">
-            <HiUserGroup className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-lg bg-[#F0EEE8] flex items-center justify-center text-[#525652]">
+            <HiUserGroup className="w-5 h-5" />
           </div>
         </div>
 
         {/* Member dengan Paket Aktif */}
-        <div className="bg-white p-5 rounded-xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+        <div className="bg-white p-5 rounded-xl border border-[rgba(24,26,24,0.09)] shadow-[0_1px_2px_rgba(24,26,24,0.04)] flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Paket Aktif Berjalan</p>
-            <p className="text-2xl font-bold text-emerald-800 mt-1">{membersWithActivePkg}</p>
-            <p className="text-xs text-emerald-600 mt-0.5 font-medium">Member aktif berlatih</p>
+            <p className="text-xs font-medium text-[#666B66]">Paket Aktif Berjalan</p>
+            <p className="text-2xl font-mono font-semibold tabular-nums text-[#163D2B] mt-1">{membersWithActivePkg}</p>
+            <p className="text-xs text-[#163D2B] mt-0.5 font-medium">Member aktif berlatih</p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center">
-            <HiUserGroup className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-lg bg-[#EEF4F0] text-[#163D2B] flex items-center justify-center">
+            <HiUserGroup className="w-5 h-5" />
           </div>
         </div>
 
         {/* Paket Hampir Habis (Perlu Pengingat) */}
         <div
-          className={`p-5 rounded-xl border shadow-xs flex items-center justify-between transition-all ${
+          className={`p-5 rounded-xl border shadow-[0_1px_2px_rgba(24,26,24,0.04)] flex items-center justify-between transition-colors ${
             expiringMembersCount > 0
-              ? 'bg-amber-50/70 border-amber-300'
-              : 'bg-white border-slate-200/80'
+              ? 'bg-[#FFFBEB] border-[#E5CFA0]'
+              : 'bg-white border-[rgba(24,26,24,0.09)]'
           }`}
         >
           <div>
             <div className="flex items-center gap-1.5">
-              <p className="text-xs font-bold text-amber-800 uppercase tracking-wider">Paket Hampir Habis</p>
+              <p className="text-xs font-medium text-[#92400E]">Paket Hampir Habis</p>
               {expiringMembersCount > 0 && (
-                <span className="w-2 h-2 rounded-full bg-rose-500" />
+                <span className="w-2 h-2 rounded-full bg-[#B91C1C]" />
               )}
             </div>
-            <p className="text-2xl font-bold text-amber-900 mt-1">{expiringMembersCount}</p>
-            <p className="text-xs text-amber-700 mt-0.5 font-bold">
+            <p className="text-2xl font-mono font-semibold tabular-nums text-[#92400E] mt-1">{expiringMembersCount}</p>
+            <p className="text-xs text-[#7C5314] mt-0.5 font-medium">
               {expiringMembersCount > 0 ? 'Butuh dikirim pengingat' : 'Semua kuota aman'}
             </p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center">
-            <HiBellAlert className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-lg bg-[#FEF3C7] text-[#92400E] flex items-center justify-center">
+            <HiBellAlert className="w-5 h-5" />
           </div>
         </div>
 
-        {/* Total Sesi Selesai */}
-        <div className="bg-white p-5 rounded-xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+        {/* Total Sesi Terpakai */}
+        <div className="bg-white p-5 rounded-xl border border-[rgba(24,26,24,0.09)] shadow-[0_1px_2px_rgba(24,26,24,0.04)] flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Total Sesi Selesai</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">{totalCompletedSessionsAll}</p>
-            <p className="text-xs text-slate-500 mt-0.5">Akumulasi seluruh member</p>
+            <p className="text-xs font-medium text-[#666B66]">Total Sesi Terpakai</p>
+            <p className="text-2xl font-mono font-semibold tabular-nums text-[#181A18] mt-1">{totalUsedSessionsAll}</p>
+            <p className="text-xs text-[#666B66] mt-0.5">Akumulasi kuota yang digunakan seluruh member</p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center">
-            <HiCheckBadge className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-lg bg-[#F0F7FF] text-[#075985] flex items-center justify-center">
+            <HiCheckBadge className="w-5 h-5" />
           </div>
         </div>
       </div>
 
       {/* Kolom Pencarian */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs">
+      <div className="bg-white p-4 rounded-xl border border-[rgba(24,26,24,0.09)] shadow-[0_1px_2px_rgba(24,26,24,0.04)]">
         <Input
           id="search"
-          placeholder="Cari nama anggota, email, atau paket latihan..."
+          placeholder="Cari nama anggota, email, atau paket latihan"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           icon={HiMagnifyingGlass}
@@ -327,10 +339,10 @@ const MembersPage = () => {
 
       {/* Daftar Member & Manajemen Sesi */}
       {filteredMembers.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
-          <HiUserGroup className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-          <h3 className="text-lg font-bold text-slate-900 mb-1">Tidak Ditemukan Anggota</h3>
-          <p className="text-slate-500 text-sm max-w-md mx-auto">
+        <div className="bg-white rounded-xl border border-[rgba(24,26,24,0.09)] p-12 text-center">
+          <HiUserGroup className="w-12 h-12 text-[#666B66]/40 mx-auto mb-3" />
+          <h3 className="text-base font-semibold text-[#181A18] mb-1">Tidak Ditemukan Anggota</h3>
+          <p className="text-[#525652] text-sm max-w-md mx-auto">
             {search
               ? `Tidak ada anggota yang cocok dengan kata kunci "${search}".`
               : 'Belum ada data anggota yang terdaftar.'}
@@ -345,15 +357,15 @@ const MembersPage = () => {
             return (
               <div
                 key={member.uid}
-                className={`bg-white rounded-xl border transition-all duration-200 shadow-xs hover:shadow-md overflow-hidden ${
+                className={`bg-white rounded-xl border transition-colors shadow-[0_1px_2px_rgba(24,26,24,0.04)] overflow-hidden ${
                   hasExpiring
-                    ? 'border-amber-300 ring-2 ring-amber-400/20'
-                    : 'border-slate-200/90'
+                    ? 'border-[#E5CFA0]'
+                    : 'border-[rgba(24,26,24,0.09)] hover:border-[#BDD3C5]'
                 }`}
               >
                 <div className="p-5 sm:p-6 space-y-5">
                   {/* Bagian Atas: Profil Member & Kontrol Akun */}
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[rgba(24,26,24,0.08)]">
                     <div className="flex items-start sm:items-center gap-3.5 min-w-0">
                       <Avatar
                         src={member.photoURL}
@@ -362,35 +374,35 @@ const MembersPage = () => {
                       />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-base font-bold text-slate-900 truncate">
+                          <h3 className="text-base font-semibold text-[#181A18] truncate">
                             {member.displayName}
                           </h3>
                           <Badge color={member.isActive ? 'green' : 'red'}>
                             {member.isActive ? 'Akun Aktif' : 'Nonaktif'}
                           </Badge>
                           <Badge color="blue">
-                            {member.membershipType?.toUpperCase() || 'MEMBER VOLTA'}
+                            {member.membershipType || 'Member Volta'}
                           </Badge>
                           {hasExpiring && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                              <HiExclamationTriangle className="w-3.5 h-3.5 text-amber-700" />
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-[#FFFBEB] text-[#92400E] border border-[#E5CFA0]">
+                              <HiExclamationTriangle className="w-3.5 h-3.5 text-[#92400E]" />
                               Ada Paket Hampir Habis
                             </span>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 mt-1">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#525652] mt-1">
                           <span className="flex items-center gap-1">
-                            <HiEnvelope className="w-3.5 h-3.5 text-slate-400" />
+                            <HiEnvelope className="w-3.5 h-3.5 text-[#666B66]" />
                             {member.email}
                           </span>
                           {(member.phoneNumber || member.phone) && (
-                            <span className="flex items-center gap-1 font-medium text-slate-700">
-                              <HiPhone className="w-3.5 h-3.5 text-slate-400" />
+                            <span className="flex items-center gap-1 font-medium text-[#181A18] font-mono tabular-nums">
+                              <HiPhone className="w-3.5 h-3.5 text-[#666B66]" />
                               {formatPhone(member.phoneNumber || member.phone)}
                             </span>
                           )}
-                          <span className="text-slate-400">
+                          <span className="text-[#666B66] font-mono tabular-nums">
                             Gabung: {member.joinDate ? formatDate(member.joinDate.toDate?.() || member.joinDate) : '-'}
                           </span>
                         </div>
@@ -399,7 +411,7 @@ const MembersPage = () => {
 
                     {/* Kontrol Akun Admin (Role Read-only & Status Aktif) */}
                     <div className="flex items-center gap-2 self-start lg:self-center shrink-0">
-                      <span className="text-xs font-bold text-slate-700 bg-slate-100 border border-slate-200/90 rounded-xl px-3 py-1.5 capitalize">
+                      <span className="text-xs font-medium text-[#181A18] bg-[#F0EEE8] border border-[rgba(24,26,24,0.09)] rounded-lg px-3 py-1.5">
                         {member.role === ROLES.ADMIN ? 'Admin' : member.role === ROLES.COACH ? 'Coach' : 'Member'}
                       </span>
 
@@ -421,8 +433,8 @@ const MembersPage = () => {
                   {hasPackage && allPackages.length > 0 ? (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                          <HiSquare3Stack3D className="w-4 h-4 text-emerald-700" />
+                        <span className="text-xs font-semibold text-[#525652] flex items-center gap-1.5">
+                          <HiSquare3Stack3D className="w-4 h-4 text-[#163D2B]" />
                           <span>Semua Paket Pelatihan Terdaftar ({allPackages.length} Paket)</span>
                         </span>
                       </div>
@@ -431,9 +443,9 @@ const MembersPage = () => {
                         {allPackages.map((pkg) => {
                           const totalSessions = pkg.sessionCount || 1;
                           const remainingSessions = pkg.remainingSessions ?? totalSessions;
-                          const completedSessions = Math.max(0, totalSessions - remainingSessions);
+                          const usedSessions = Math.max(0, totalSessions - remainingSessions);
                           const progressPercent = totalSessions > 0
-                            ? Math.min(100, Math.round((completedSessions / totalSessions) * 100))
+                            ? Math.min(100, Math.round((usedSessions / totalSessions) * 100))
                             : 0;
                           const isExpiring =
                             pkg.status === 'active' &&
@@ -457,78 +469,80 @@ const MembersPage = () => {
                           return (
                             <div
                               key={pkg.id}
-                              className={`rounded-xl p-4 sm:p-5 border space-y-3.5 transition-all ${
+                              className={`rounded-xl p-4 sm:p-5 border space-y-3.5 transition-colors ${
                                 isExpiring
-                                  ? 'bg-amber-50/40 border-amber-300 ring-1 ring-amber-400/20'
+                                  ? 'bg-[#FFFBEB] border-[#E5CFA0]'
                                   : pkg.status === 'active'
-                                  ? 'bg-slate-50/80 border-slate-200/90'
-                                  : 'bg-gray-50/60 border-gray-200/80'
+                                  ? 'bg-[#F7F6F2] border-[rgba(24,26,24,0.09)]'
+                                  : 'bg-[#F0EEE8] border-[rgba(24,26,24,0.08)]'
                               }`}
                             >
                               {/* Header Paket */}
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                 <div>
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className={`text-xs font-bold uppercase px-2 py-0.5 rounded-md ${
+                                    <span className={`text-xs font-medium px-2 py-0.5 rounded-md ${
                                       pkg.status === 'active'
-                                        ? 'bg-emerald-100 text-emerald-800'
+                                        ? 'bg-[#EEF4F0] text-[#163D2B]'
                                         : pkg.status === 'pending_admin'
-                                        ? 'bg-amber-100 text-amber-800'
-                                        : 'bg-slate-200 text-slate-700'
+                                        ? 'bg-[#FEF3C7] text-[#92400E]'
+                                        : 'bg-[#E5E2DA] text-[#525652]'
                                     }`}>
                                       {pkg.status === 'active'
                                         ? 'Paket Aktif'
                                         : pkg.status === 'pending_admin'
                                         ? 'Menunggu Konfirmasi'
-                                        : 'Selesai / Nonaktif'}
+                                        : isExhausted
+                                        ? 'Kuota Habis'
+                                        : 'Nonaktif'}
                                     </span>
                                     {purchaseDate && (
-                                      <span className="text-xs text-slate-400">
+                                      <span className="text-xs font-mono tabular-nums text-[#666B66]">
                                         Beli: {formatDate(purchaseDate)}
                                       </span>
                                     )}
                                     {pkg.price && (
-                                      <span className="text-xs font-bold text-slate-700">
+                                      <span className="text-xs font-mono font-semibold tabular-nums text-[#181A18]">
                                         {formatCurrency(pkg.price)}
                                       </span>
                                     )}
                                   </div>
-                                  <h4 className="text-sm sm:text-base font-extrabold text-slate-900 mt-1">
+                                  <h4 className="text-sm sm:text-base font-semibold text-[#181A18] mt-1">
                                     {pkg.packageName || 'Paket Pelatihan'}
                                   </h4>
-                                  <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                  <p className="text-xs text-[#525652] flex items-center gap-1.5 mt-0.5 flex-wrap">
                                     <span className="inline-flex items-center gap-1">
-                                      <HiAcademicCap className="w-3.5 h-3.5 text-emerald-700" />
-                                      <span>Pelatih: <strong className="text-slate-700">{pkg.coachName || 'Dipilih per Sesi Latihan'}</strong></span>
+                                      <HiAcademicCap className="w-3.5 h-3.5 text-[#163D2B]" />
+                                      <span>Pelatih: <strong className="font-semibold text-[#181A18]">{pkg.coachName || 'Dipilih per Sesi Latihan'}</strong></span>
                                     </span>
                                     <span>•</span>
-                                    <span>Total Kuota: <strong>{totalSessions} Sesi</strong></span>
+                                    <span className="tabular-nums">Total Kuota: <strong>{totalSessions} Sesi</strong></span>
                                   </p>
                                 </div>
                               </div>
 
-                              {/* Visual Progres Sesi: Selesai vs Sisa Kuota */}
+                              {/* Visual progres kuota terpakai dan tersisa */}
                               <div className="space-y-1.5">
-                                <div className="flex items-center justify-between text-xs font-bold">
-                                  <span className="text-slate-700">
-                                    Progres Sesi: <span className="text-emerald-800 font-extrabold">{completedSessions} Selesai</span> dari {totalSessions} Sesi
+                                <div className="flex items-center justify-between text-xs font-medium">
+                                  <span className="text-[#525652] tabular-nums">
+                                    Progres Kuota: <span className="text-[#163D2B] font-semibold">{usedSessions} Terpakai</span> dari {totalSessions} Sesi
                                   </span>
-                                  <span className={`${
-                                    isExpiring ? 'text-amber-700 font-bold' : isExhausted ? 'text-slate-500' : 'text-slate-600'
+                                  <span className={`tabular-nums ${
+                                    isExpiring ? 'text-[#92400E] font-semibold' : isExhausted ? 'text-[#666B66]' : 'text-[#525652]'
                                   }`}>
-                                    Sisa: <strong className="text-slate-900">{remainingSessions} Sesi</strong> ({totalSessions - completedSessions > 0 ? `${100 - progressPercent}% tersisa` : 'Habis'})
+                                    Sisa: <strong className="text-[#181A18]">{remainingSessions} Sesi</strong> ({usedSessions < totalSessions ? `${100 - progressPercent}% tersisa` : 'Habis'})
                                   </span>
                                 </div>
 
                                 {/* Bar Progres */}
-                                <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden p-0.5">
+                                <div className="w-full h-2 bg-[#E5E2DA] rounded-full overflow-hidden">
                                   <div
-                                    className={`h-full rounded-full transition-all duration-500 ${
+                                    className={`h-full rounded-full transition-[width] duration-300 ${
                                       isExhausted
-                                        ? 'bg-slate-400'
+                                        ? 'bg-[#666B66]'
                                         : isExpiring
-                                        ? 'bg-amber-500'
-                                        : 'bg-emerald-600'
+                                        ? 'bg-[#D97706]'
+                                        : 'bg-[#163D2B]'
                                     }`}
                                     style={{ width: `${progressPercent}%` }}
                                   />
@@ -539,15 +553,16 @@ const MembersPage = () => {
                                     type="button"
                                     onClick={async () => {
                                       const val = window.prompt(
-                                        `Sesuaikan sisa kuota sesi "${pkg.packageName}" untuk ${member.displayName} (boleh desimal 0.5):`,
+                                        `Sesuaikan sisa kuota sesi "${pkg.packageName}" untuk ${member.displayName}:`,
                                         String(remainingSessions)
                                       );
                                       if (val === null) return;
-                                      const parsed = Math.round((parseFloat(String(val).replace(',', '.')) || 0) * 10) / 10;
-                                      if (Number.isNaN(parsed) || parsed < 0) {
-                                        alert('Sisa kuota tidak boleh negatif.');
+                                      const rawVal = parseFloat(String(val).replace(',', '.'));
+                                      if (Number.isNaN(rawVal) || rawVal < 0) {
+                                        alert('Sisa kuota paket tidak boleh kurang dari 0 sesi.');
                                         return;
                                       }
+                                      const parsed = Math.round(rawVal * 10) / 10;
                                       const reason = window.prompt(
                                         'Alasan penyesuaian kuota:',
                                         'Penyesuaian kuota oleh Admin'
@@ -601,16 +616,16 @@ const MembersPage = () => {
                                   </div>
 
                                   {/* Tombol Aksi Pengingat: In-App Notification & WhatsApp */}
-                                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-200/80">
+                                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#E5CFA0]">
                                     <button
                                       onClick={() => handleSendReminder(member, pkg, remainingSessions, totalSessions)}
                                       disabled={sendingReminderId === pkg.id}
-                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-700 hover:bg-amber-800 text-white shadow-xs active:scale-95 transition-all disabled:opacity-60"
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#92400E] hover:bg-[#78350F] text-white transition-colors disabled:opacity-60"
                                     >
                                       {sendingReminderId === pkg.id ? (
                                         <>
                                           <Spinner size="xs" />
-                                          <span>Mengirim Notifikasi...</span>
+                                          <span>Mengirim Notifikasi</span>
                                         </>
                                       ) : (
                                         <>
@@ -624,7 +639,7 @@ const MembersPage = () => {
 
                                     <button
                                       onClick={() => handleOpenWhatsApp(member, pkg, remainingSessions, totalSessions)}
-                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs active:scale-95 transition-all"
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#163D2B] hover:bg-[#112F21] text-white transition-colors"
                                     >
                                       <HiChatBubbleLeftRight className="w-3.5 h-3.5" />
                                       <span>Hubungi via WhatsApp</span>
