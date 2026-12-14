@@ -62,8 +62,8 @@ const RegisterPage = () => {
     if (!formData.name.trim() || !formData.email.trim()) {
       return setError('Isi Nama Lengkap dan Alamat Email terlebih dahulu untuk mengirim OTP.');
     }
-    if (formData.password.length < 6) {
-      return setError('Kata sandi minimal harus 6 karakter.');
+    if (formData.password.length < 8) {
+      return setError('Kata sandi minimal harus 8 karakter.');
     }
     if (formData.password !== formData.confirmPassword) {
       return setError('Konfirmasi kata sandi tidak cocok.');
@@ -100,8 +100,8 @@ const RegisterPage = () => {
     e.preventDefault();
     setError('');
 
-    if (formData.password.length < 6) {
-      return setError('Kata sandi minimal harus 6 karakter.');
+    if (formData.password.length < 8) {
+      return setError('Kata sandi minimal harus 8 karakter.');
     }
     if (formData.password !== formData.confirmPassword) {
       return setError('Konfirmasi kata sandi tidak cocok.');
@@ -270,7 +270,7 @@ const RegisterPage = () => {
                   type={showPassword ? 'text' : 'password'}
                   name="password"
                   required
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Minimal 8 karakter"
                   value={formData.password}
                   onChange={handleChange}
                   className="w-full h-10 px-3.5 rounded-lg border border-[rgba(24,26,24,0.16)] bg-white text-sm text-[#181A18] placeholder-[#8A908A] focus:outline-none focus:border-[#163D2B] focus:ring-1 focus:ring-[#163D2B] transition-colors"

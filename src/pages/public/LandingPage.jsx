@@ -10,8 +10,9 @@ import {
   HiArrowRight,
   HiBars3,
   HiXMark,
-  HiMapPin,
 } from 'react-icons/hi2';
+
+const CURRENT_YEAR = new Date().getFullYear();
 
 const NAV_LINKS = [
   { label: 'Galeri', href: '#galeri' },
@@ -844,7 +845,7 @@ const LandingPage = () => {
           </div>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-6 text-xs text-[#8A928C]">
-            <p>&copy; {new Date().getFullYear()} Volta Tenis Club. Hak cipta dilindungi undang-undang.</p>
+            <p>&copy; {CURRENT_YEAR} Volta Tenis Club. Hak cipta dilindungi undang-undang.</p>
             <p>
               Penugasan lapangan resmi diatur oleh manajemen Volta Tenis Club.
             </p>

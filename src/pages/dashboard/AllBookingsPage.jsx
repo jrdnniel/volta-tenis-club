@@ -1,28 +1,24 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDialog } from '../../contexts/DialogContext';
 import { BOOKING_STATUS } from '../../utils/constants';
 import {
   getAllBookings,
   assignCoachToBooking,
   cancelBooking,
-  getAllCourts,
   confirmBookingCompletedByAdmin,
 } from '../../services/bookingService';
 import {
-  getAllPendingPackageOrders,
   getAllPackageOrders,
-  confirmPackagePaymentByAdmin,
-  rejectPackageOrderByAdmin,
   updatePackageRemainingSessions,
   sendPackageExpiringReminder,
 } from '../../services/memberPackageService';
 import { getAllCoaches } from '../../services/memberService';
 import { createNotification } from '../../services/notificationService';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatCurrency } from '../../utils/formatters';
 import { format, parseISO } from 'date-fns';
 import { id } from 'date-fns/locale';
 import Card from '../../components/common/Card';
-import Badge from '../../components/common/Badge';
 import Button from '../../components/common/Button';
 import Spinner from '../../components/common/Spinner';
 import StatusChip from '../../components/common/StatusChip';
@@ -35,10 +31,8 @@ import {
   HiUser,
   HiAcademicCap,
   HiXCircle,
-  HiFunnel,
   HiCheckCircle,
-  HiBanknotes,
-  HiShieldCheck,
+  HiExclamationTriangle,
   HiXMark,
   HiSquare3Stack3D,
   HiBellAlert,
@@ -51,13 +45,11 @@ import {
 
 const AllBookingsPage = () => {
   const { currentUser, userProfile } = useAuth();
+  const { showAlert, showConfirm, showPrompt } = useDialog();
   const [adminTab, setAdminTab] = useState('bookings'); // 'bookings' | 'package_payments' | 'member_packages'
   const [bookings, setBookings] = useState([]);
-  const [courts, setCourts] = useState([]);
   const [coaches, setCoaches] = useState([]);
-  const [pendingPackageOrders, setPendingPackageOrders] = useState([]);
   const [allMemberPackages, setAllMemberPackages] = useState([]);
-  const [confirmingPackageId, setConfirmingPackageId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // all, belum_selesai, selesai, dibatalkan
   const [typeFilter, setTypeFilter] = useState('all'); // all, need_coach, basecamp, out_basecamp, member_court
@@ -89,10 +81,8 @@ const AllBookingsPage = () => {
   const fetchBookingsAndCourts = async () => {
     setLoading(true);
     try {
-      const [allBookings, courtsData, pendingPackagesData, allPackagesData, coachesData] = await Promise.all([
+      const [allBookings, allPackagesData, coachesData] = await Promise.all([
         getAllBookings(),
-        getAllCourts(),
-        getAllPendingPackageOrders(),
         getAllPackageOrders(),
         getAllCoaches(),
       ]);
@@ -104,8 +94,6 @@ const AllBookingsPage = () => {
       });
 
       setBookings(allBookings);
-      setCourts(courtsData);
-      setPendingPackageOrders(pendingPackagesData);
       setAllMemberPackages(allPackagesData);
       setCoaches(coachesData);
       if (coachesData.length > 0) {
@@ -120,7 +108,32 @@ const AllBookingsPage = () => {
   };
 
   useEffect(() => {
-    fetchBookingsAndCourts();
+    let active = true;
+    Promise.all([getAllBookings(), getAllPackageOrders(), getAllCoaches()])
+      .then(([allBookings, allPackagesData, coachesData]) => {
+        if (!active) return;
+        allBookings.sort((a, b) => {
+          const dateDiff = (b.date || '').localeCompare(a.date || '');
+          if (dateDiff !== 0) return dateDiff;
+          return (b.startTime || '').localeCompare(a.startTime || '');
+        });
+        setBookings(allBookings);
+        setAllMemberPackages(allPackagesData);
+        setCoaches(coachesData);
+        if (coachesData.length > 0) {
+          setSelectedCoachIdForAssign(coachesData[0].id);
+        }
+      })
+      .catch((err) => {
+        console.error('Error fetching bookings:', err);
+        if (active) setError('Gagal memuat data sesi latihan.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleOpenAssignCoachModal = (booking) => {
@@ -177,23 +190,38 @@ const AllBookingsPage = () => {
   // Handler Admin: Menyesuaikan Sisa Kuota Paket Member
   const handleAdjustRemainingSessions = async (pkg) => {
     const currentRemaining = pkg.remainingSessions ?? pkg.sessionCount ?? 1;
-    const input = window.prompt(
+    const input = await showPrompt(
       `Sesuaikan sisa kuota sesi untuk member "${pkg.userName}" (${pkg.packageName}):`,
-      String(currentRemaining)
+      {
+        title: 'Sesuaikan Sisa Kuota Sesi',
+        defaultValue: String(currentRemaining),
+        inputType: 'number',
+        min: 0,
+        step: '0.5',
+        confirmText: 'Lanjut',
+      }
     );
     if (input === null) return;
 
     const newSessions = parseFloat(String(input).replace(',', '.'));
     if (Number.isNaN(newSessions) || newSessions < 0) {
-      alert('Sisa kuota paket tidak boleh kurang dari 0 sesi.');
+      await showAlert('Sisa kuota paket tidak boleh kurang dari 0 sesi.', {
+        title: 'Input Tidak Valid',
+        variant: 'warning',
+      });
       return;
     }
     const roundedSessions = Math.round(newSessions * 10) / 10;
 
-    const reason = window.prompt(
+    const reason = await showPrompt(
       'Alasan penyesuaian kuota (contoh: kompensasi hujan, koreksi kehadiran, dll):',
-      'Penyesuaian kuota oleh Admin Volta'
+      {
+        title: 'Alasan Penyesuaian Kuota',
+        defaultValue: 'Penyesuaian kuota oleh Admin Volta',
+        confirmText: 'Simpan Kuota',
+      }
     );
+    if (reason === null) return;
 
     try {
       const adminUid = userProfile?.uid || currentUser?.uid || null;
@@ -221,11 +249,11 @@ const AllBookingsPage = () => {
 
   // Handler Admin: Mengirim Pengingat Kuota Paket Hampir Habis ke Member
   const handleSendExpiringReminder = async (pkg) => {
-    if (
-      !window.confirm(
-        `Kirim notifikasi pengingat ke ${pkg.userName} bahwa paket "${pkg.packageName}" tersisa ${pkg.remainingSessions ?? 1} sesi?`
-      )
-    ) {
+    const confirmed = await showConfirm(
+      `Kirim notifikasi pengingat ke ${pkg.userName} bahwa paket "${pkg.packageName}" tersisa ${pkg.remainingSessions ?? 1} sesi?`,
+      { title: 'Kirim Pengingat Kuota', confirmText: 'Ya, Kirim', variant: 'info' }
+    );
+    if (!confirmed) {
       return;
     }
 
@@ -255,13 +283,17 @@ const AllBookingsPage = () => {
   };
 
   const handleCancel = async (booking) => {
-    if (!window.confirm(`Batalkan sesi latihan ${booking.userName} bersama ${booking.coachName}?`)) return;
+    const confirmed = await showConfirm(
+      `Batalkan sesi latihan ${booking.userName} bersama ${booking.coachName}?`,
+      { title: 'Batalkan Sesi Latihan', confirmText: 'Ya, Batalkan', variant: 'danger' }
+    );
+    if (!confirmed) return;
     try {
       await cancelBooking(booking.id);
       setSuccess('Sesi latihan berhasil dibatalkan.');
       await fetchBookingsAndCourts();
       setTimeout(() => setSuccess(''), 4000);
-    } catch (err) {
+    } catch {
       setError('Gagal membatalkan sesi latihan.');
     }
   };
@@ -307,76 +339,6 @@ const AllBookingsPage = () => {
       setError(err?.message || 'Gagal mengonfirmasi sesi selesai.');
     } finally {
       setVerifySubmitting(false);
-    }
-  };
-
-  const handleConfirmPackagePayment = async (order) => {
-    if (
-      !window.confirm(
-        `Konfirmasi pembayaran lunas untuk member ${order.userName} - ${order.packageName}? Kuota sesi akan langsung aktif untuk member.`
-      )
-    )
-      return;
-
-    setConfirmingPackageId(order.id);
-    setError('');
-    try {
-      const adminId = userProfile?.uid || currentUser?.uid || null;
-      await confirmPackagePaymentByAdmin(order.id, adminId);
-
-      // Notifikasi real-time ke member
-      await createNotification({
-        title: 'Pembayaran Paket Latihan Lunas & Terkonfirmasi',
-        message: `Admin telah mengonfirmasi pembayaran ${order.packageName}. Kuota ${order.sessionCount} sesi latihan kini aktif! Silakan pilih pelatih dan tentukan jadwal sesi latihan Anda.`,
-        type: 'package_confirmed',
-        userId: order.userId,
-        targetRole: 'member',
-        metadata: { link: '/dashboard/booking' },
-      });
-
-      setSuccess(
-        `Pembayaran ${order.userName} (${order.packageName}) berhasil dikonfirmasi lunas! Sesi latihan kini aktif untuk member.`
-      );
-      await fetchBookingsAndCourts();
-      setTimeout(() => setSuccess(''), 5000);
-    } catch (err) {
-      console.error('Gagal konfirmasi pembayaran paket:', err);
-      setError(err?.message || 'Gagal mengonfirmasi pembayaran paket.');
-    } finally {
-      setConfirmingPackageId(null);
-    }
-  };
-
-  const handleRejectPackagePayment = async (order) => {
-    const reason = window.prompt(
-      'Alasan penolakan pembayaran paket (opsional):',
-      'Dana transfer belum masuk / bukti tidak sesuai'
-    );
-    if (reason === null) return;
-
-    setConfirmingPackageId(order.id);
-    setError('');
-    try {
-      const adminId = userProfile?.uid || currentUser?.uid || null;
-      await rejectPackageOrderByAdmin(order.id, reason, adminId);
-
-      await createNotification({
-        title: 'Pembayaran Paket Belum Dapat Dikonfirmasi',
-        message: `Pembayaran ${order.packageName} belum dapat dikonfirmasi oleh Admin. Alasan: ${reason}. Silakan hubungi manajemen klub.`,
-        type: 'package_rejected',
-        userId: order.userId,
-        targetRole: 'member',
-        metadata: { link: '/dashboard/booking' },
-      });
-
-      setSuccess(`Pesanan paket ${order.userName} telah ditolak.`);
-      await fetchBookingsAndCourts();
-      setTimeout(() => setSuccess(''), 4000);
-    } catch (err) {
-      console.error('Gagal menolak pesanan paket:', err);
-      setError(err?.message || 'Gagal menolak pesanan paket.');
-    } finally {
-      setConfirmingPackageId(null);
     }
   };
 

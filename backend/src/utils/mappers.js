@@ -279,34 +279,10 @@ export const mapCoachSchedule = (row) => {
     coachId: row.coach_id,
     coachName: row.coach_name || '',
     dayOfWeek: Number(row.day_of_week),
-    startTime: row.start_time,
-    endTime: row.end_time,
+    startTime: String(row.start_time || '').slice(0, 5),
+    endTime: String(row.end_time || '').slice(0, 5),
     isAvailable: Boolean(row.is_available),
     createdAt: row.created_at,
-  };
-};
-
-export const mapCoachApplication = (row) => {
-  if (!row) return null;
-  return {
-    id: row.id,
-    fullName: row.full_name || row.name || '',
-    name: row.name || row.full_name || '',
-    email: row.email || '',
-    phone: row.phone || '',
-    experience: row.experience || '',
-    experienceYears: Number(row.experience_years ?? 0),
-    certifications: row.certifications || '',
-    specialty: row.specialty || '',
-    portfolioUrl: row.portfolio_url || '',
-    motivation: row.motivation || '',
-    status: row.status,
-    reviewedBy: row.reviewed_by || null,
-    reviewedAt: row.reviewed_at,
-    reviewNote: row.review_note || '',
-    appliedAt: row.applied_at,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
   };
 };
 

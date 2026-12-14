@@ -1,5 +1,6 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDialog } from '../../contexts/DialogContext';
 import { uploadProfilePhoto } from '../../utils/imageUtils';
 import Avatar from '../../components/common/Avatar';
 import Badge from '../../components/common/Badge';
@@ -22,16 +23,29 @@ import {
 
 const ProfilePage = () => {
   const { userProfile, currentUser, updateProfilePhoto, updateProfileDetails } = useAuth();
+  const { showConfirm } = useDialog();
   const fileInputRef = useRef(null);
 
   // State Form Edit Profil
   const [formData, setFormData] = useState({
-    displayName: '',
-    phone: '',
-    specialty: '',
-    bio: '',
-    experienceYears: '',
+    displayName: userProfile?.displayName || '',
+    phone: userProfile?.phone || '',
+    specialty: userProfile?.specialty || '',
+    bio: userProfile?.bio || '',
+    experienceYears: userProfile?.experienceYears || '',
   });
+  const [syncedProfile, setSyncedProfile] = useState(userProfile);
+
+  if (userProfile && userProfile !== syncedProfile) {
+    setSyncedProfile(userProfile);
+    setFormData({
+      displayName: userProfile.displayName || '',
+      phone: userProfile.phone || '',
+      specialty: userProfile.specialty || '',
+      bio: userProfile.bio || '',
+      experienceYears: userProfile.experienceYears || '',
+    });
+  }
 
   // State status upload foto & form
   const [photoUploading, setPhotoUploading] = useState(false);
@@ -42,18 +56,6 @@ const ProfilePage = () => {
   const [detailsSuccessMsg, setDetailsSuccessMsg] = useState('');
   const [detailsErrorMsg, setDetailsErrorMsg] = useState('');
 
-  // Sinkronisasi data awal saat profil dimuat
-  useEffect(() => {
-    if (userProfile) {
-      setFormData({
-        displayName: userProfile.displayName || '',
-        phone: userProfile.phone || '',
-        specialty: userProfile.specialty || '',
-        bio: userProfile.bio || '',
-        experienceYears: userProfile.experienceYears || '',
-      });
-    }
-  }, [userProfile]);
 
   // Handler pemilihan file foto profil baru
   const handleFileSelect = async (e) => {
@@ -92,7 +94,11 @@ const ProfilePage = () => {
   // Handler hapus foto profil (kembali ke inisial nama)
   const handleRemovePhoto = async () => {
     if (!userProfile?.photoURL) return;
-    if (!window.confirm('Apakah Anda yakin ingin menghapus foto profil dan kembali ke avatar inisial?')) {
+    const confirmed = await showConfirm(
+      'Apakah Anda yakin ingin menghapus foto profil dan kembali ke avatar inisial?',
+      { title: 'Hapus Foto Profil', confirmText: 'Ya, Hapus', variant: 'danger' }
+    );
+    if (!confirmed) {
       return;
     }
 
@@ -137,7 +143,7 @@ const ProfilePage = () => {
       }
 
       await updateProfileDetails(updates);
-      setDetailsSuccessMsg('Informasi profil berhasil disimpan ke database.');
+      setDetailsSuccessMsg('Informasi profil berhasil disimpan.');
       setTimeout(() => setDetailsSuccessMsg(''), 5000);
     } catch (err) {
       console.error('Error menyimpan informasi profil:', err);

@@ -10,6 +10,8 @@ import { requireAuth, signToken } from '../middleware/auth.js';
 import { createRateLimit } from '../middleware/rateLimit.js';
 import { mapUser, parseJsonSafe } from '../utils/mappers.js';
 import { generateOtpCode, normalizeWhatsappNumber, sendOtpCode } from '../utils/otpDelivery.js';
+import { createMimeFileFilter, extensionForMime } from '../utils/uploadSecurity.js';
+import { getPasswordError, isValidEmail, maskTarget, sanitizePhotoUrl, clampText } from '../utils/validation.js';
 
 const router = express.Router();
 const otpRequestLimit = createRateLimit({
@@ -34,7 +36,7 @@ fs.mkdirSync(uploadDir, { recursive: true });
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadDir),
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname || '.jpg') || '.jpg';
+    const ext = extensionForMime(file.mimetype) || '.jpg';
     const safeUid = (req.user?.uid || 'user').replace(/[^a-zA-Z0-9_-]/g, '');
     cb(null, `${safeUid}-${Date.now()}${ext}`);
   },
@@ -43,13 +45,10 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (file.mimetype && file.mimetype.startsWith('image/')) {
-      cb(null, true);
-    } else {
-      cb(new Error('File harus berupa gambar (JPG, PNG, atau WebP).'));
-    }
-  },
+  fileFilter: createMimeFileFilter(
+    ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'],
+    'File harus berupa gambar (JPG, PNG, atau WebP).'
+  ),
 });
 
 const isSafeEqual = (a = '', b = '') => {
@@ -150,7 +149,7 @@ router.post('/admin-setup', async (req, res, next) => {
         error: 'Setup Admin dinonaktifkan karena ADMIN_SETUP_KEY belum dikonfigurasi dengan aman.',
       });
     }
-    if (expectedKey && !isSafeEqual(String(setupKey).trim(), expectedKey)) {
+    if (!isSafeEqual(String(setupKey).trim(), expectedKey)) {
       return res.status(403).json({
         error: 'Kode Otorisasi Server tidak valid. Hanya pemilik server yang berhak mendaftarkan Admin pertama.',
       });
@@ -159,8 +158,9 @@ router.post('/admin-setup', async (req, res, next) => {
     if (!finalName || !finalEmail || !password) {
       return res.status(400).json({ error: 'Nama, Email, dan Password wajib diisi.' });
     }
-    if (String(password).length < 6) {
-      return res.status(400).json({ error: 'Password minimal 6 karakter.' });
+    const passwordError = getPasswordError(password);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError, code: 'auth/weak-password' });
     }
 
     const userRow = await withTransaction(async (conn) => {
@@ -218,6 +218,9 @@ router.post('/register/request-otp', otpRequestLimit, async (req, res, next) => 
     const finalName = (displayName || name || '').trim();
     const rawPhone = String(phone || '').trim();
     const selectedChannel = channel === 'whatsapp' ? 'whatsapp' : 'email';
+    if (!isValidEmail(finalEmail)) {
+      return res.status(400).json({ error: 'Format email tidak valid.' });
+    }
 
     if (!finalName || !finalEmail || !password) {
       return res.status(400).json({ error: 'Nama lengkap, email, dan kata sandi wajib diisi.' });
@@ -225,8 +228,9 @@ router.post('/register/request-otp', otpRequestLimit, async (req, res, next) => 
     if (confirmPassword !== undefined && String(password) !== String(confirmPassword)) {
       return res.status(400).json({ error: 'Konfirmasi kata sandi tidak cocok.' });
     }
-    if (String(password).length < 6) {
-      return res.status(400).json({ error: 'Kata sandi minimal 6 karakter.', code: 'auth/weak-password' });
+    const passwordError = getPasswordError(password);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError, code: 'auth/weak-password' });
     }
     if (selectedChannel === 'whatsapp' && !normalizeWhatsappNumber(rawPhone)) {
       return res.status(400).json({ error: 'Nomor WhatsApp wajib diisi untuk pengiriman OTP WhatsApp.' });
@@ -323,7 +327,7 @@ router.post('/register/verify-otp', otpVerifyLimit, async (req, res, next) => {
       }
 
       const otpRow = otpRows[0];
-      if (!otpRow.is_not_expired || Number(otpRow.attempts) >= 5 || String(otpRow.otp_code) !== trimmedCode) {
+      if (!otpRow.is_not_expired || Number(otpRow.attempts) >= 5 || !isSafeEqual(otpRow.otp_code, trimmedCode)) {
         if (Number(otpRow.attempts) < 5) {
           await conn.execute('UPDATE otp_verifications SET attempts = attempts + 1 WHERE id = ?', [otpRow.id]);
         }
@@ -429,45 +433,49 @@ router.post('/forgot-password/request-otp', otpRequestLimit, async (req, res, ne
       const local08 = normalizedWa.startsWith('62') ? `0${normalizedWa.slice(2)}` : rawIdentifier;
       const digitsOnly = rawIdentifier.replace(/\D/g, '');
       userRows = await query(
-        "SELECT * FROM users WHERE REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', '') IN (?, ?, ?) LIMIT 1",
+        "SELECT * FROM users WHERE phone != '' AND REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', '') IN (?, ?, ?) LIMIT 2",
         [digitsOnly, normalizedWa, local08]
       );
     }
 
-    if (userRows.length === 0) {
-      return res.status(404).json({ error: 'Email atau nomor WhatsApp belum terdaftar di dalam sistem.' });
-    }
+    const selectedChannel =
+      channel === 'whatsapp' || channel === 'email' ? channel : isEmailInput ? 'email' : 'whatsapp';
 
-    const userRow = userRows[0];
-    const selectedChannel = channel || (isEmailInput ? 'email' : 'whatsapp');
-    const target = selectedChannel === 'whatsapp' ? normalizeWhatsappNumber(userRow.phone || '') : userRow.email;
+    // Respons selalu seragam agar penyerang tidak bisa mengecek apakah email/nomor terdaftar.
+    // Nomor HP yang cocok dengan lebih dari satu akun dianggap ambigu dan tidak diproses.
+    const userRow = userRows.length === 1 ? userRows[0] : null;
+    const target = userRow
+      ? selectedChannel === 'whatsapp'
+        ? normalizeWhatsappNumber(userRow.phone || '')
+        : userRow.email
+      : '';
 
-    if (!target) {
-      return res.status(400).json({
-        error: 'Akun ini belum memiliki nomor WhatsApp terdaftar. Silakan gunakan opsi Email.',
+    let otpId = crypto.randomUUID();
+    let devOtp = {};
+    if (userRow && target) {
+      const created = await createAndDeliverOtp({
+        target,
+        channel: selectedChannel,
+        purpose: 'forgot_password',
+        payload: { uid: userRow.uid, email: userRow.email },
+        recipientName: userRow.display_name,
       });
+      otpId = created.otpId;
+      devOtp = created.delivery;
     }
 
-    const { otpId, delivery } = await createAndDeliverOtp({
-      target,
-      channel: selectedChannel,
-      purpose: 'forgot_password',
-      payload: { uid: userRow.uid, email: userRow.email },
-      recipientName: userRow.display_name,
-    });
-
+    const maskedTarget = maskTarget(target || rawIdentifier);
     res.json({
       success: true,
       otpId,
       channel: selectedChannel,
-      target,
+      target: maskedTarget,
       expiresInSeconds: 300,
-      devMode: Boolean(delivery.devMode),
-      devOtpCode: delivery.devOtpCode || undefined,
-      message:
-        selectedChannel === 'whatsapp'
-          ? `Kode OTP reset sandi telah dikirim ke WhatsApp ${target}.`
-          : `Kode OTP reset sandi telah dikirim ke email ${target}.`,
+      devMode: Boolean(devOtp.devMode),
+      devOtpCode: devOtp.devOtpCode || undefined,
+      message: `Jika akun terdaftar, kode OTP reset sandi telah dikirim ke ${
+        selectedChannel === 'whatsapp' ? 'WhatsApp' : 'email'
+      } ${maskedTarget}.`,
     });
   } catch (err) {
     next(err);
@@ -482,8 +490,9 @@ router.post('/forgot-password/reset', otpVerifyLimit, async (req, res, next) => 
     if (!/^\d{6}$/.test(trimmedCode) || !newPassword) {
       return res.status(400).json({ error: 'Kode OTP dan kata sandi baru wajib diisi.' });
     }
-    if (String(newPassword).length < 6) {
-      return res.status(400).json({ error: 'Kata sandi baru minimal 6 karakter.' });
+    const newPasswordError = getPasswordError(newPassword);
+    if (newPasswordError) {
+      return res.status(400).json({ error: newPasswordError });
     }
     if (confirmPassword !== undefined && String(newPassword) !== String(confirmPassword)) {
       return res.status(400).json({ error: 'Kode OTP salah/kedaluwarsa (5 menit) atau konfirmasi sandi tidak cocok.' });
@@ -522,7 +531,7 @@ router.post('/forgot-password/reset', otpVerifyLimit, async (req, res, next) => 
       }
 
       const otpRow = otpRows[0];
-      if (!otpRow.is_not_expired || Number(otpRow.attempts) >= 5 || String(otpRow.otp_code) !== trimmedCode) {
+      if (!otpRow.is_not_expired || Number(otpRow.attempts) >= 5 || !isSafeEqual(otpRow.otp_code, trimmedCode)) {
         if (Number(otpRow.attempts) < 5) {
           await conn.execute('UPDATE otp_verifications SET attempts = attempts + 1 WHERE id = ?', [otpRow.id]);
         }
@@ -584,8 +593,9 @@ router.post('/register', async (req, res, next) => {
     if (confirmPassword !== undefined && String(password) !== String(confirmPassword)) {
       return res.status(400).json({ error: 'Konfirmasi kata sandi tidak cocok.' });
     }
-    if (String(password).length < 6) {
-      return res.status(400).json({ error: 'Kata sandi minimal 6 karakter.', code: 'auth/weak-password' });
+    const passwordError = getPasswordError(password);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError, code: 'auth/weak-password' });
     }
 
     const result = await withTransaction(async (conn) => {
@@ -723,8 +733,13 @@ router.post('/login', loginLimit, async (req, res, next) => {
   }
 });
 
-router.get('/me', requireAuth, async (req, res) => {
-  res.json({ user: mapUser(req.user) });
+router.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    const rows = await query('SELECT * FROM users WHERE uid = ? LIMIT 1', [req.user.uid]);
+    res.json({ user: mapUser(rows[0]) });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.patch('/profile', requireAuth, async (req, res, next) => {
@@ -734,32 +749,42 @@ router.patch('/profile', requireAuth, async (req, res, next) => {
     const params = [];
 
     if (displayName !== undefined) {
+      const cleanName = clampText(displayName, 255);
+      if (!cleanName) {
+        return res.status(400).json({ error: 'Nama tidak boleh kosong.' });
+      }
       updates.push('display_name = ?');
-      params.push(String(displayName).trim());
+      params.push(cleanName);
     }
     if (phone !== undefined) {
       updates.push('phone = ?');
-      params.push(String(phone).trim());
+      params.push(clampText(phone, 50));
     }
     if (address !== undefined) {
       updates.push('address = ?');
-      params.push(String(address).trim());
+      params.push(clampText(address, 1000));
     }
     if (specialty !== undefined) {
       updates.push('specialty = ?');
-      params.push(String(specialty).trim());
+      params.push(clampText(specialty, 255));
     }
     if (bio !== undefined) {
       updates.push('bio = ?');
-      params.push(String(bio).trim());
+      params.push(clampText(bio, 2000));
     }
     if (experienceYears !== undefined) {
       updates.push('experience_years = ?');
-      params.push(String(experienceYears).trim());
+      params.push(clampText(experienceYears, 50));
     }
     if (photoURL !== undefined) {
+      const safePhoto = sanitizePhotoUrl(photoURL);
+      if (safePhoto === null) {
+        return res.status(400).json({
+          error: 'Foto profil harus berupa foto yang diunggah ke server atau URL https.',
+        });
+      }
       updates.push('photo_url = ?');
-      params.push(photoURL || '');
+      params.push(safePhoto);
     }
 
     if (updates.length > 0) {

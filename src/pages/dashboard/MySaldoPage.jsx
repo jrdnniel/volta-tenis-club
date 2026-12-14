@@ -34,8 +34,24 @@ const MySaldoPage = () => {
   }, [fetchUserProfile]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let active = true;
+    getMySaldoAndMutations()
+      .then((data) => {
+        if (!active) return;
+        setSaldo(Number(data?.saldo ?? 0));
+        setMutations(Array.isArray(data?.mutations) ? data.mutations : []);
+        if (fetchUserProfile) fetchUserProfile();
+      })
+      .catch((err) => {
+        console.error('Error loading saldo:', err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchUserProfile]);
 
   const formatRupiah = (n) =>
     `Rp ${Math.round(Number(n || 0)).toLocaleString('id-ID')}`;

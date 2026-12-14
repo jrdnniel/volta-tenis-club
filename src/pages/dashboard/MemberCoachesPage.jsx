@@ -2,14 +2,11 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getAllCoaches } from '../../services/memberService';
 import Avatar from '../../components/common/Avatar';
-import Badge from '../../components/common/Badge';
 import Spinner from '../../components/common/Spinner';
-import { formatCurrency } from '../../utils/formatters';
 import {
   HiAcademicCap,
   HiCalendarDays,
-    HiMagnifyingGlass,
-  HiPhone,
+  HiMagnifyingGlass,
   HiCheckBadge,
   HiChatBubbleLeftRight,
   HiBanknotes,

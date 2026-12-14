@@ -287,29 +287,6 @@ CREATE TABLE IF NOT EXISTS `coach_schedules` (
   KEY `idx_cs_day` (`day_of_week`, `is_available`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `coach_applications` (
-  `id` VARCHAR(128) NOT NULL,
-  `full_name` VARCHAR(255) NULL,
-  `name` VARCHAR(255) NULL,
-  `email` VARCHAR(255) NULL,
-  `phone` VARCHAR(50) NULL,
-  `experience` VARCHAR(255) NULL,
-  `experience_years` INT NOT NULL DEFAULT 0,
-  `certifications` TEXT NULL,
-  `specialty` VARCHAR(255) NULL,
-  `portfolio_url` TEXT NULL,
-  `motivation` TEXT NULL,
-  `status` VARCHAR(50) NOT NULL DEFAULT 'pending',
-  `reviewed_by` VARCHAR(128) NULL,
-  `reviewed_at` DATETIME NULL,
-  `review_note` TEXT NULL,
-  `applied_at` DATETIME NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  KEY `idx_ca_status` (`status`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `invite_tokens` (
   `id` VARCHAR(128) NOT NULL,
   `code` VARCHAR(128) NOT NULL,

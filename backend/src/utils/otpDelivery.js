@@ -22,6 +22,14 @@ export const generateOtpCode = () => String(crypto.randomInt(100000, 1000000));
  * Jika kredensial SMTP/Fonnte belum diisi dan OTP_DEV_MODE=true, kode dicatat ke log backend
  * dan dikembalikan sebagai fallback pengujian lokal.
  */
+const escapeHtml = (value = '') =>
+  String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 export const sendOtpCode = async ({ channel, target, otpCode, purpose = 'register', recipientName = '' }) => {
   const isDevMode =
     process.env.NODE_ENV !== 'production' &&
@@ -118,7 +126,7 @@ export const sendOtpCode = async ({ channel, target, otpCode, purpose = 'registe
       html: `
         <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 14px;">
           <h2 style="color: #065f46; margin: 0 0 8px;">Volta Tenis Club Medan</h2>
-          <p style="color: #475569; font-size: 14px; margin: 0 0 18px;">${greeting}</p>
+          <p style="color: #475569; font-size: 14px; margin: 0 0 18px;">${escapeHtml(greeting)}</p>
           <p style="color: #334155; font-size: 14px; line-height: 1.6;">
             Berikut adalah kode OTP 6 digit untuk <strong>${actionLabel}</strong>:
           </p>

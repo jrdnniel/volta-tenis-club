@@ -159,7 +159,6 @@ const BasecampScheduleManager = ({ onSaved }) => {
 
   useEffect(() => {
     let mounted = true;
-    setLoading(true);
     Promise.all([
       fetchBasecampScheduleConfig(true),
       getAllCoaches(true).catch(() => []),
@@ -611,16 +610,6 @@ const BasecampScheduleManager = ({ onSaved }) => {
                                 </p>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    openCoachPicker(dayInfo.id);
-                                    setFocusedCoachId(asg.coachId);
-                                  }}
-                                  className="text-xs font-medium px-2.5 py-1 rounded-md bg-white border border-[rgba(24,26,24,0.16)] text-[#163D2B] hover:bg-[#EEF4F0] cursor-pointer transition-colors"
-                                >
-                                  Ubah jam
-                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveCoachAssignment(dayInfo.id, asg.coachId)}

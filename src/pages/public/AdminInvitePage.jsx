@@ -87,8 +87,8 @@ const AdminInvitePage = () => {
     e?.preventDefault();
     setSubmitError('');
 
-    if (formData.password.length < 6) {
-      return setSubmitError('Kata sandi minimal harus 6 karakter.');
+    if (formData.password.length < 8) {
+      return setSubmitError('Kata sandi minimal harus 8 karakter.');
     }
     if (formData.password !== formData.confirmPassword) {
       return setSubmitError('Konfirmasi kata sandi tidak cocok.');
@@ -323,7 +323,7 @@ const AdminInvitePage = () => {
                       type={showPassword ? 'text' : 'password'}
                       name="password"
                       required
-                      placeholder="Minimal 6 karakter"
+                      placeholder="Minimal 8 karakter"
                       value={formData.password}
                       onChange={handleChange}
                       className="w-full h-10 pl-3.5 pr-14 rounded-lg border border-[rgba(24,26,24,0.16)] bg-white text-sm text-[#181A18] placeholder-[#8A908A] focus:outline-none focus:border-[#163D2B] focus:ring-1 focus:ring-[#163D2B] transition-colors"

@@ -69,8 +69,8 @@ const AdminSetupPage = () => {
     if (formData.password !== formData.confirmPassword) {
       return setError('Password dan konfirmasi password tidak cocok.');
     }
-    if (formData.password.length < 6) {
-      return setError('Password minimal 6 karakter.');
+    if (formData.password.length < 8) {
+      return setError('Password minimal 8 karakter.');
     }
 
     setLoading(true);
@@ -275,7 +275,7 @@ const AdminSetupPage = () => {
                 id="password"
                 label="Password"
                 type="password"
-                placeholder="Minimal 6 karakter"
+                placeholder="Minimal 8 karakter"
                 value={formData.password}
                 onChange={handleChange}
                 icon={HiLockClosed}

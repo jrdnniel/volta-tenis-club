@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { HiUser } from 'react-icons/hi2';
 
 const sizes = {
@@ -11,11 +11,8 @@ const sizes = {
 };
 
 const Avatar = ({ src, name, size = 'md', className = '' }) => {
-  const [hasError, setHasError] = useState(false);
-
-  useEffect(() => {
-    setHasError(false);
-  }, [src]);
+  const [failedSrc, setFailedSrc] = useState(null);
+  const hasError = Boolean(src && failedSrc === src);
 
   const initials = name
     ? name
@@ -31,7 +28,7 @@ const Avatar = ({ src, name, size = 'md', className = '' }) => {
       <img
         src={src}
         alt={name || 'Avatar'}
-        onError={() => setHasError(true)}
+        onError={() => setFailedSrc(src)}
         className={`${sizes[size] || sizes.md} rounded-full object-cover border border-[rgba(24,26,24,0.1)] ${className}`}
       />
     );

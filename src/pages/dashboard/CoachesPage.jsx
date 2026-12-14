@@ -6,7 +6,6 @@ import { getAllBookings } from '../../services/bookingService';
 import { getCoachSchedule } from '../../services/coachService';
 import { formatDate } from '../../utils/formatters';
 import Card from '../../components/common/Card';
-import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
 import Avatar from '../../components/common/Avatar';
 import Modal from '../../components/common/Modal';
@@ -17,7 +16,6 @@ import {
   HiEnvelope,
   HiEye,
   HiEyeSlash,
-  HiArrowPath,
   HiCalendarDays,
   HiClock,
   HiPencilSquare,
@@ -25,7 +23,6 @@ import {
   HiMapPin,
   HiUser,
   HiChatBubbleLeftRight,
-  HiArrowTopRightOnSquare,
 } from 'react-icons/hi2';
 
 const formatIndoDayDate = (dateStr) => {
@@ -39,7 +36,7 @@ const formatIndoDayDate = (dateStr) => {
       return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
     }
     return formatDate(dateStr);
-  } catch (e) {
+  } catch {
     return formatDate(dateStr);
   }
 };
@@ -93,9 +90,19 @@ const CoachesPage = () => {
   };
 
   useEffect(() => {
-    fetchData();
-
     let active = true;
+    getAllCoaches(true)
+      .then((coachData) => {
+        if (active) setCoaches(coachData);
+      })
+      .catch((err) => {
+        console.error('Error fetching data:', err);
+        if (active) setError('Gagal memuat data.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
     const fetchBookings = async () => {
       try {
         const docs = await getAllBookings();
@@ -124,7 +131,7 @@ const CoachesPage = () => {
       setSuccess(`${coach.displayName} ${!coach.isActive ? 'diaktifkan' : 'dinonaktifkan'}.`);
       await fetchData();
       setTimeout(() => setSuccess(''), 4000);
-    } catch (err) {
+    } catch {
       setError('Gagal mengubah status.');
     }
   };
@@ -265,7 +272,7 @@ const CoachesPage = () => {
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-          Kelola Pelatih & Tarif
+          Kelola Pelatih
         </h1>
         <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
           Atur harga tarif per jam, kelola profil, dan pantau jadwal latihan pelatih agar tidak terjadi bentrok.
@@ -321,7 +328,7 @@ const CoachesPage = () => {
         {coaches.length === 0 ? (
           <Card className="!p-8 text-center">
             <HiAcademicCap className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500 text-sm">Belum ada pelatih yang terdaftar. Pelatih dapat bergabung melalui tautan undangan resmi atau lamaran pelatih.</p>
+            <p className="text-gray-500 text-sm">Belum ada pelatih yang terdaftar. Pelatih dapat bergabung melalui tautan undangan privat dari Admin.</p>
           </Card>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

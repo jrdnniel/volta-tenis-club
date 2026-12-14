@@ -1,7 +1,8 @@
 import express from 'express';
 import crypto from 'crypto';
 import { query } from '../config/db.js';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import { optionalAuth, requireAuth, requireRole } from '../middleware/auth.js';
+import { clampText, isEnumValue } from '../utils/validation.js';
 import { mapCourt, parseJsonSafe } from '../utils/mappers.js';
 import { BASECAMP_SCHEDULE_CONFIG, BASECAMP_MAX_COACHES } from '../utils/defaultData.js';
 
@@ -150,9 +151,12 @@ router.put('/basecamp-schedule', requireAuth, requireRole('admin'), async (req, 
   }
 });
 
-router.get('/', async (req, res, next) => {
+const COURT_TYPES = ['basecamp', 'out_basecamp'];
+const COURT_ENVIRONMENTS = ['outdoor', 'indoor'];
+
+router.get('/', optionalAuth, async (req, res, next) => {
   try {
-    const includeInactive = req.query.all === 'true';
+    const includeInactive = req.query.all === 'true' && req.user?.role === 'admin';
     const sql = includeInactive
       ? 'SELECT * FROM courts ORDER BY is_active DESC, name ASC'
       : 'SELECT * FROM courts WHERE is_active = 1 ORDER BY name ASC';
@@ -179,7 +183,22 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res, next) => {
       description = '',
     } = req.body || {};
 
-    if (!name) return res.status(400).json({ error: 'Nama lapangan wajib diisi.' });
+    const cleanName = clampText(name, 255);
+    if (!cleanName) return res.status(400).json({ error: 'Nama lapangan wajib diisi.' });
+    if (!isEnumValue(type, COURT_TYPES)) {
+      return res.status(400).json({ error: 'Tipe lapangan tidak valid.' });
+    }
+    if (!isEnumValue(environment, COURT_ENVIRONMENTS)) {
+      return res.status(400).json({ error: 'Lingkungan lapangan harus outdoor atau indoor.' });
+    }
+    const numericPrice = Number(pricePerHour);
+    const numericCap = Number(maxConcurrentSessions);
+    if (!Number.isFinite(numericPrice) || numericPrice < 0) {
+      return res.status(400).json({ error: 'Harga per jam tidak valid.' });
+    }
+    if (!Number.isInteger(numericCap) || numericCap < 1 || numericCap > 50) {
+      return res.status(400).json({ error: 'Kapasitas sesi bersamaan harus antara 1 sampai 50.' });
+    }
 
     const id = crypto.randomUUID();
     await query(
@@ -187,17 +206,17 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res, next) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       [
         id,
-        name,
-        locationId,
-        locationName,
-        address,
+        cleanName,
+        clampText(locationId, 64),
+        clampText(locationName, 255),
+        clampText(address, 1000),
         type,
         environment,
-        surface,
-        Number(pricePerHour) || 0,
+        clampText(surface, 100),
+        numericPrice,
         isIndoor ? 1 : 0,
-        Number(maxConcurrentSessions) || 2,
-        description,
+        numericCap,
+        clampText(description, 2000),
       ]
     );
     res.status(201).json({ id });
@@ -211,16 +230,31 @@ router.patch('/:id', requireAuth, requireRole('admin'), async (req, res, next) =
     const { name, surface, pricePerHour, isIndoor, description, isActive } = req.body || {};
     const updates = [];
     const params = [];
-    if (name !== undefined) { updates.push('name = ?'); params.push(name); }
-    if (surface !== undefined) { updates.push('surface = ?'); params.push(surface); }
-    if (pricePerHour !== undefined) { updates.push('price_per_hour = ?'); params.push(Number(pricePerHour) || 0); }
+    if (name !== undefined) {
+      const cleanName = clampText(name, 255);
+      if (!cleanName) return res.status(400).json({ error: 'Nama lapangan tidak boleh kosong.' });
+      updates.push('name = ?');
+      params.push(cleanName);
+    }
+    if (surface !== undefined) { updates.push('surface = ?'); params.push(clampText(surface, 100)); }
+    if (pricePerHour !== undefined) {
+      const numericPrice = Number(pricePerHour);
+      if (!Number.isFinite(numericPrice) || numericPrice < 0) {
+        return res.status(400).json({ error: 'Harga per jam tidak valid.' });
+      }
+      updates.push('price_per_hour = ?');
+      params.push(numericPrice);
+    }
     if (isIndoor !== undefined) { updates.push('is_indoor = ?'); params.push(isIndoor ? 1 : 0); }
-    if (description !== undefined) { updates.push('description = ?'); params.push(description); }
+    if (description !== undefined) { updates.push('description = ?'); params.push(clampText(description, 2000)); }
     if (isActive !== undefined) { updates.push('is_active = ?'); params.push(isActive ? 1 : 0); }
 
     if (updates.length > 0) {
       params.push(req.params.id);
-      await query(`UPDATE courts SET ${updates.join(', ')} WHERE id = ?`, params);
+      const result = await query(`UPDATE courts SET ${updates.join(', ')} WHERE id = ?`, params);
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ error: 'Lapangan tidak ditemukan.' });
+      }
     }
     res.json({ success: true });
   } catch (err) {
@@ -231,7 +265,10 @@ router.patch('/:id', requireAuth, requireRole('admin'), async (req, res, next) =
 router.patch('/:id/active', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const { isActive } = req.body || {};
-    await query('UPDATE courts SET is_active = ? WHERE id = ?', [isActive ? 1 : 0, req.params.id]);
+    const result = await query('UPDATE courts SET is_active = ? WHERE id = ?', [isActive ? 1 : 0, req.params.id]);
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Lapangan tidak ditemukan.' });
+    }
     res.json({ success: true });
   } catch (err) {
     next(err);

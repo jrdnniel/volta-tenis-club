@@ -72,8 +72,8 @@ const ForgotPasswordPage = () => {
     if (otpCode.trim().length !== 6) {
       return setError('Kode OTP harus terdiri dari 6 digit angka.');
     }
-    if (newPassword.length < 6) {
-      return setError('Kata sandi baru minimal 6 karakter.');
+    if (newPassword.length < 8) {
+      return setError('Kata sandi baru minimal 8 karakter.');
     }
     if (newPassword !== confirmPassword) {
       return setError('Kode OTP salah/kedaluwarsa (5 menit) atau konfirmasi sandi tidak cocok.');
@@ -272,7 +272,7 @@ const ForgotPasswordPage = () => {
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Minimal 8 karakter"
                   className="w-full h-10 px-3.5 rounded-lg border border-[rgba(24,26,24,0.16)] text-sm text-[#181A18] focus:outline-none focus:border-[#163D2B] focus:ring-1 focus:ring-[#163D2B]"
                 />
               </div>

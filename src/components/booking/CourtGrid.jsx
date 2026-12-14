@@ -1,9 +1,9 @@
+import { useState } from 'react';
 import { TIME_SLOTS } from '../../utils/constants';
 import { isToday } from 'date-fns';
 
 const CourtGrid = ({ courts, occupiedSlots, selectedDate, currentUserId, onSlotClick }) => {
-  const now = new Date();
-  const currentHour = now.getHours();
+  const [currentHour] = useState(() => new Date().getHours());
 
   const getSlotStatus = (court, time) => {
     const key = `${court.id}_${time}`;

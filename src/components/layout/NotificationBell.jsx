@@ -20,6 +20,7 @@ export default function NotificationBell() {
   const [notifications, setNotifications] = useState([]);
   const [isOpen, setIsOpen] = useState(false);
   const [confirmingId, setConfirmingId] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const dropdownRef = useRef(null);
 
   const targetRole = isAdmin ? 'admin' : isCoach ? 'coach' : 'member';
@@ -92,8 +93,7 @@ export default function NotificationBell() {
 
   const formatTimeAgo = (date) => {
     if (!date) return '';
-    const now = new Date();
-    const diffMs = now - date;
+    const diffMs = nowMs - date.getTime();
     const diffMin = Math.floor(diffMs / 60000);
     if (diffMin < 1) return 'Baru saja';
     if (diffMin < 60) return `${diffMin} mnt lalu`;
@@ -106,7 +106,10 @@ export default function NotificationBell() {
     <div className="relative" ref={dropdownRef}>
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={() => {
+          if (!isOpen) setNowMs(Date.now());
+          setIsOpen(!isOpen);
+        }}
         className="relative w-9 h-9 rounded-lg text-[#525652] hover:text-[#181A18] hover:bg-[#F0EEE8] flex items-center justify-center transition-colors cursor-pointer"
         title="Notifikasi"
         aria-label="Notifikasi"

@@ -74,7 +74,29 @@ export default function CoachSessionsPage() {
   };
 
   useEffect(() => {
-    fetchSessions();
+    let active = true;
+    if (!coachId) {
+      Promise.resolve().then(() => {
+        if (active) setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    getCoachBookings(coachId)
+      .then((data) => {
+        if (active) setSessions(data);
+      })
+      .catch((err) => {
+        console.error('Error fetching coach sessions:', err);
+        if (active) setErrorMsg('Gagal memuat jadwal sesi mengajar.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [coachId]);
 
   const handleOpenReportModal = (session, mode = 'complete') => {

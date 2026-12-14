@@ -4,6 +4,8 @@ import { query, withTransaction } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { mapDues, mapMemberPackage, mapPayment } from '../utils/mappers.js';
 import { verifyProofReference } from '../utils/privateProofs.js';
+import { clampText } from '../utils/validation.js';
+import { applyPaginationHeaders, parsePagination } from '../utils/pagination.js';
 
 const router = express.Router();
 
@@ -40,24 +42,38 @@ router.get('/admin/all', requireAuth, requireRole('admin'), async (_req, res, ne
 router.get('/', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const { status, statuses, year, month } = req.query;
+    const paging = parsePagination(req.query);
+    let whereSql = '';
+    let whereParams = [];
+
     if (statuses) {
       const arr = String(statuses).split(',').map((s) => s.trim()).filter(Boolean);
-      const placeholders = arr.map(() => '?').join(',');
-      const rows = await query(`SELECT * FROM dues WHERE status IN (${placeholders}) ORDER BY created_at DESC`, arr);
-      return res.json(rows.map(mapDues));
+      if (arr.length > 0) {
+        whereSql = `WHERE status IN (${arr.map(() => '?').join(',')})`;
+        whereParams = arr;
+      }
+    } else if (status) {
+      whereSql = 'WHERE status = ?';
+      whereParams = [status];
+    } else if (year && month) {
+      whereSql = 'WHERE year = ? AND month = ?';
+      whereParams = [Number(year), Number(month)];
     }
-    if (status) {
-      const rows = await query('SELECT * FROM dues WHERE status = ? ORDER BY created_at DESC', [status]);
-      return res.json(rows.map(mapDues));
-    }
-    if (year && month) {
-      const rows = await query('SELECT * FROM dues WHERE year = ? AND month = ? ORDER BY created_at DESC', [
-        Number(year),
-        Number(month),
+
+    if (paging.enabled) {
+      const [countRows, rows] = await Promise.all([
+        query(`SELECT COUNT(*) AS total FROM dues ${whereSql}`, whereParams),
+        query(`SELECT * FROM dues ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`, [
+          ...whereParams,
+          paging.limit,
+          paging.offset,
+        ]),
       ]);
+      applyPaginationHeaders(res, { ...paging, total: Number(countRows[0]?.total || 0) });
       return res.json(rows.map(mapDues));
     }
-    const rows = await query('SELECT * FROM dues ORDER BY created_at DESC');
+
+    const rows = await query(`SELECT * FROM dues ${whereSql} ORDER BY created_at DESC`, whereParams);
     res.json(rows.map(mapDues));
   } catch (err) {
     next(err);
@@ -89,6 +105,11 @@ router.post('/confirm', requireAuth, requireRole('admin'), async (req, res, next
           throw err;
         }
         const pkg = pkgRows[0];
+        if (pkg.payment_status === 'paid' && pkg.status !== 'pending_admin') {
+          const err = new Error('Paket ini sudah dikonfirmasi lunas sebelumnya.');
+          err.status = 409;
+          throw err;
+        }
         targetUserId = pkg.user_id;
         packageName = pkg.package_name || 'Paket Pelatihan Volta';
         packageCategory = pkg.package_category || '';
@@ -107,6 +128,11 @@ router.post('/confirm', requireAuth, requireRole('admin'), async (req, res, next
         if (duesRows.length === 0) {
           const err = new Error('Tagihan tidak ditemukan.');
           err.status = 404;
+          throw err;
+        }
+        if (duesRows[0].status === 'paid') {
+          const err = new Error('Tagihan ini sudah lunas.');
+          err.status = 409;
           throw err;
         }
         targetUserId = duesRows[0].user_id;
@@ -328,20 +354,55 @@ router.post('/:id/reupload-proof', requireAuth, async (req, res, next) => {
 router.post('/generate', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const { year, month, amount, members = [] } = req.body || {};
-    const results = [];
+    const numYear = Number(year);
+    const numMonth = Number(month);
+    const numAmount = Number(amount);
 
-    for (const member of members) {
-      const duesId = `${member.uid}_${year}_${String(month).padStart(2, '0')}`;
-      const existing = await query('SELECT id FROM dues WHERE id = ? LIMIT 1', [duesId]);
-      if (existing.length === 0) {
-        await query(
-          `INSERT INTO dues (id, type, user_id, user_name, year, month, amount, amount_paid, status, payment_status)
-           VALUES (?, 'monthly_dues', ?, ?, ?, ?, ?, 0, 'unpaid', 'unpaid')`,
-          [duesId, member.uid, member.displayName || '', Number(year), Number(month), Number(amount) || 0]
-        );
-        results.push(duesId);
-      }
+    if (!Number.isInteger(numYear) || numYear < 2000 || numYear > 2100) {
+      return res.status(400).json({ error: 'Tahun tagihan tidak valid.' });
     }
+    if (!Number.isInteger(numMonth) || numMonth < 1 || numMonth > 12) {
+      return res.status(400).json({ error: 'Bulan tagihan harus antara 1 sampai 12.' });
+    }
+    if (!Number.isFinite(numAmount) || numAmount < 0) {
+      return res.status(400).json({ error: 'Nominal tagihan tidak valid.' });
+    }
+
+    const requestedUids = Array.isArray(members)
+      ? [...new Set(members.map((m) => String(m?.uid || '').trim()).filter(Boolean))]
+      : [];
+
+    const results = await withTransaction(async (conn) => {
+      let targetMembers;
+      if (requestedUids.length > 0) {
+        const placeholders = requestedUids.map(() => '?').join(', ');
+        const [rows] = await conn.execute(
+          `SELECT uid, display_name FROM users WHERE role = 'member' AND uid IN (${placeholders})`,
+          requestedUids
+        );
+        targetMembers = rows;
+      } else {
+        const [rows] = await conn.execute(
+          "SELECT uid, display_name FROM users WHERE role = 'member' AND is_active = 1"
+        );
+        targetMembers = rows;
+      }
+
+      const created = [];
+      const monthStr = String(numMonth).padStart(2, '0');
+      for (const member of targetMembers) {
+        const duesId = `${member.uid}_${numYear}_${monthStr}`;
+        const [insertRes] = await conn.execute(
+          `INSERT IGNORE INTO dues (id, type, user_id, user_name, year, month, amount, amount_paid, status, payment_status)
+           VALUES (?, 'monthly_dues', ?, ?, ?, ?, ?, 0, 'unpaid', 'unpaid')`,
+          [duesId, member.uid, member.display_name || '', numYear, numMonth, numAmount]
+        );
+        if (insertRes.affectedRows > 0) {
+          created.push(duesId);
+        }
+      }
+      return created;
+    });
 
     res.json({ results });
   } catch (err) {
@@ -396,8 +457,8 @@ router.post('/payments', requireAuth, async (req, res, next) => {
           dues.id,
           dues.user_id,
           amount,
-          paymentData.paymentMethod || 'transfer',
-          paymentData.notes || '',
+          clampText(paymentData.paymentMethod || 'transfer', 50),
+          clampText(paymentData.notes || '', 1000),
           JSON.stringify({}),
         ]
       );

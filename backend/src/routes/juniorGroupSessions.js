@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'crypto';
 import { query, withTransaction } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import { restorePackageSession } from '../services/bookingDomain.js';
 
 const router = express.Router();
 const SESSION_CAPACITY = 13;
@@ -140,14 +141,53 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res, next) => {
 
 router.patch('/:id/close', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
-    const result = await query(
-      "UPDATE junior_group_sessions SET status = 'closed' WHERE id = ? AND status = 'open'",
-      [req.params.id]
-    );
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ error: 'Jadwal kelas tidak ditemukan atau sudah ditutup.' });
-    }
-    res.json({ success: true });
+    const cancelledCount = await withTransaction(async (conn) => {
+      const [sessionRows] = await conn.execute(
+        "SELECT * FROM junior_group_sessions WHERE id = ? AND status = 'open' LIMIT 1 FOR UPDATE",
+        [req.params.id]
+      );
+      if (sessionRows.length === 0) {
+        const err = new Error('Jadwal kelas tidak ditemukan atau sudah ditutup.');
+        err.status = 404;
+        throw err;
+      }
+      const session = sessionRows[0];
+
+      await conn.execute("UPDATE junior_group_sessions SET status = 'closed' WHERE id = ?", [req.params.id]);
+
+      const [affectedBookings] = await conn.execute(
+        "SELECT * FROM bookings WHERE junior_group_session_id = ? AND status = 'confirmed' FOR UPDATE",
+        [req.params.id]
+      );
+
+      for (const booking of affectedBookings) {
+        await conn.execute(
+          "UPDATE bookings SET status = 'cancelled', cancelled_by = ?, cancelled_at = NOW(), cancel_reason = ? WHERE id = ?",
+          [req.user.uid, 'Kelas Junior Group ditutup oleh Admin', booking.id]
+        );
+
+        await restorePackageSession(conn, booking);
+
+        if (booking.user_id) {
+          await conn.execute(
+            `INSERT INTO notifications (id, type, title, message, booking_id, target_role, user_id, is_read, metadata_json)
+             VALUES (?, 'BOOKING_CANCELLED', ?, ?, ?, 'member', ?, 0, ?)`,
+            [
+              crypto.randomUUID(),
+              'Kelas Junior Group Ditutup Admin',
+              `Jadwal kelas Junior Group pada ${session.session_date} pukul ${session.start_time} di ${session.venue_name} telah ditutup oleh Admin. Kuota paket Anda telah dikembalikan.`,
+              booking.id,
+              booking.user_id,
+              JSON.stringify({ link: '/dashboard/my-bookings' }),
+            ]
+          );
+        }
+      }
+
+      return affectedBookings.length;
+    });
+
+    res.json({ success: true, cancelledBookings: cancelledCount });
   } catch (err) {
     next(err);
   }

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
 import Select from '../common/Select';
@@ -10,6 +10,16 @@ const BookingModal = ({ isOpen, onClose, slot, date, dateFormatted, onSubmit, lo
   const [selectedCoachId, setSelectedCoachId] = useState('');
   const [selectedCoachName, setSelectedCoachName] = useState('');
   const [duration, setDuration] = useState(1); // hours
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) {
+      setSelectedCoachId('');
+      setSelectedCoachName('');
+      setDuration(1);
+    }
+  }
 
   // Calculate end time based on duration
   const calculateEndTime = (startTime, hours) => {
@@ -22,14 +32,6 @@ const BookingModal = ({ isOpen, onClose, slot, date, dateFormatted, onSubmit, lo
   const endTime = slot ? calculateEndTime(slot.startTime, duration) : '';
   const totalPrice = slot ? slot.pricePerHour * duration : 0;
 
-  // Reset state when modal opens
-  useEffect(() => {
-    if (isOpen) {
-      setSelectedCoachId('');
-      setSelectedCoachName('');
-      setDuration(1);
-    }
-  }, [isOpen]);
 
   const handleCoachSelect = (coachId, coachName) => {
     setSelectedCoachId(coachId);

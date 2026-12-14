@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDialog } from '../../contexts/DialogContext';
 import { getUserDues, reuploadDuesProof } from '../../services/duesService';
 import { uploadPaymentProof, reuploadPackageProof } from '../../services/memberPackageService';
 import { resolveAssetUrl } from '../../config/api';
@@ -45,18 +46,21 @@ const formatPaymentMethod = (method) => {
 
 const MyDuesPage = () => {
   const { userProfile } = useAuth();
+  const { showAlert } = useDialog();
   const [dues, setDues] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [tab, setTab] = useState('unpaid'); // 'unpaid' | 'paid' | 'all'
   const [copiedBank, setCopiedBank] = useState('');
 
+  const uid = userProfile?.uid;
+
   const fetchData = async () => {
-    if (!userProfile?.uid) return;
+    if (!uid) return;
     setLoading(true);
     setLoadError('');
     try {
-      const duesData = await getUserDues(userProfile.uid);
+      const duesData = await getUserDues(uid);
       setDues(duesData);
     } catch (err) {
       console.error('Error fetching dues:', err);
@@ -67,8 +71,23 @@ const MyDuesPage = () => {
   };
 
   useEffect(() => {
-    fetchData();
-  }, [userProfile]);
+    if (!uid) return;
+    let active = true;
+    getUserDues(uid)
+      .then((duesData) => {
+        if (active) setDues(duesData);
+      })
+      .catch((err) => {
+        console.error('Error fetching dues:', err);
+        if (active) setLoadError(err?.message || 'Gagal memuat data pembayaran. Silakan coba lagi.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [uid]);
 
   // Hitung jumlah lunas & belum lunas
   const paidDues = dues.filter((d) => d.status === DUES_STATUS.PAID);
@@ -459,7 +478,10 @@ Berikut saya kirimkan bukti transfer / pembayaran saya. Mohon dibantu konfirmasi
                                   const refreshed = await getUserDues(userProfile.uid);
                                   setDuesList(refreshed);
                                 } catch (err) {
-                                  alert(err?.message || 'Gagal mengunggah bukti transfer.');
+                                  await showAlert(err?.message || 'Gagal mengunggah bukti transfer.', {
+                                    title: 'Gagal Mengunggah',
+                                    variant: 'danger',
+                                  });
                                 }
                               }}
                             />

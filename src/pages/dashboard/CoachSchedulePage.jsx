@@ -4,7 +4,8 @@ import {
   getCoachSchedule,
   addCoachSchedule,
   updateCoachSchedule,
-  deleteCoachSchedule,
+  deleteCoachSchedules,
+  toggleCoachScheduleSlot,
 } from '../../services/coachService';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
@@ -15,14 +16,21 @@ import Badge from '../../components/common/Badge';
 import { DAYS_OF_WEEK, TIME_SLOTS } from '../../utils/constants';
 import { HiClock, HiPlus, HiTrash, HiCheck, HiXMark } from 'react-icons/hi2';
 
+const HOURLY_TIME_SLOTS = TIME_SLOTS.filter((slot) => slot.endsWith(':00'));
+const HOURLY_END_TIME_SLOTS = [...HOURLY_TIME_SLOTS, '22:00'];
+
 const CoachSchedulePage = () => {
-  const { userProfile, isAdmin } = useAuth();
+  const { userProfile } = useAuth();
   const [schedules, setSchedules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [selectedScheduleIds, setSelectedScheduleIds] = useState([]);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletingSchedules, setDeletingSchedules] = useState(false);
+  const [availabilitySaving, setAvailabilitySaving] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -40,19 +48,41 @@ const CoachSchedulePage = () => {
     try {
       const data = await getCoachSchedule(coachId);
       setSchedules(data);
+      setSelectedScheduleIds((selected) => selected.filter((id) => data.some((schedule) => schedule.id === id)));
     } catch (err) {
       console.error('Error fetching schedules:', err);
+      setErrorMsg(err?.message || 'Gagal memuat jadwal ketersediaan.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchSchedules();
+    if (!coachId) return;
+    let active = true;
+    getCoachSchedule(coachId)
+      .then((data) => {
+        if (!active) return;
+        setSchedules(data);
+        setSelectedScheduleIds((selected) => selected.filter((id) => data.some((schedule) => schedule.id === id)));
+      })
+      .catch((err) => {
+        console.error('Error fetching schedules:', err);
+        if (active) setErrorMsg(err?.message || 'Gagal memuat jadwal ketersediaan.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [coachId]);
 
   const handleAdd = async () => {
-    if (!formData.dayOfWeek || !formData.startTime || !formData.endTime) return;
+    if (!formData.dayOfWeek || !formData.startTime || !formData.endTime) {
+      setErrorMsg('Pilih hari, jam mulai, dan jam selesai terlebih dahulu.');
+      return;
+    }
 
     setSaving(true);
     try {
@@ -63,64 +93,84 @@ const CoachSchedulePage = () => {
         startTime: formData.startTime,
         endTime: formData.endTime,
       });
+      setErrorMsg('');
       setModalOpen(false);
       setFormData({ dayOfWeek: '', startTime: '', endTime: '' });
       await fetchSchedules();
     } catch (err) {
-      console.error('Error adding schedule:', err);
+      setErrorMsg(err?.message || 'Gagal menambahkan jadwal.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleToggle = async (scheduleId, isAvailable) => {
+    if (availabilitySaving) return;
+    setAvailabilitySaving(true);
     setErrorMsg('');
     try {
       await updateCoachSchedule(scheduleId, { isAvailable: !isAvailable });
-      setSuccessMsg(`Slot berhasil ${!isAvailable ? 'diaktifkan' : 'dinonaktifkan'}.`);
-      setTimeout(() => setSuccessMsg(''), 3000);
       await fetchSchedules();
     } catch (err) {
       setErrorMsg(err?.message || 'Gagal mengubah status jadwal.');
+    } finally {
+      setAvailabilitySaving(false);
     }
   };
 
   const handleQuickMatrixToggle = async (dayIndex, slotStart) => {
+    if (availabilitySaving) return;
     setErrorMsg('');
-    const hourNum = parseInt(slotStart.split(':')[0], 10);
-    const slotEnd = `${String(hourNum + 1).padStart(2, '0')}:${slotStart.split(':')[1]}`;
-    const existing = schedules.find(
-      (s) => Number(s.dayOfWeek) === dayIndex && s.startTime <= slotStart && s.endTime >= slotEnd
-    );
+    setAvailabilitySaving(true);
     try {
-      if (existing) {
-        await updateCoachSchedule(existing.id, { isAvailable: !existing.isAvailable });
-      } else {
-        await addCoachSchedule({
-          coachId,
-          coachName,
-          dayOfWeek: dayIndex,
-          startTime: slotStart,
-          endTime: slotEnd,
-        });
-      }
+      await toggleCoachScheduleSlot({
+        coachId,
+        coachName,
+        dayOfWeek: dayIndex,
+        startTime: slotStart,
+      });
       await fetchSchedules();
     } catch (err) {
       setErrorMsg(err?.message || 'Slot memiliki booking aktif sehingga tidak dapat dinonaktifkan.');
+    } finally {
+      setAvailabilitySaving(false);
     }
   };
 
   const handleDelete = async (scheduleId) => {
-    if (!window.confirm('Hapus jadwal ini?')) return;
+    setSelectedScheduleIds((selected) =>
+      selected.includes(scheduleId) ? selected : [...selected, scheduleId]
+    );
+    setDeleteModalOpen(true);
+  };
+
+  const handleDeleteSelected = async () => {
+    if (selectedScheduleIds.length === 0 || deletingSchedules) return;
+    setDeletingSchedules(true);
     setErrorMsg('');
     try {
-      await deleteCoachSchedule(scheduleId);
-      setSuccessMsg('Slot jadwal dihapus.');
+      const { deletedCount } = await deleteCoachSchedules(selectedScheduleIds);
+      setSelectedScheduleIds([]);
+      setDeleteModalOpen(false);
+      setSuccessMsg(`${deletedCount} slot jadwal berhasil dihapus.`);
       setTimeout(() => setSuccessMsg(''), 3000);
       await fetchSchedules();
     } catch (err) {
       setErrorMsg(err?.message || 'Gagal menghapus jadwal.');
+    } finally {
+      setDeletingSchedules(false);
     }
+  };
+
+  const allScheduleIds = schedules.map((schedule) => schedule.id);
+  const allSchedulesSelected =
+    allScheduleIds.length > 0 && selectedScheduleIds.length === allScheduleIds.length;
+  const toggleScheduleSelection = (scheduleId) => {
+    setSelectedScheduleIds((selected) =>
+      selected.includes(scheduleId)
+        ? selected.filter((id) => id !== scheduleId)
+        : [...selected, scheduleId]
+    );
   };
 
   // Group schedules by day
@@ -146,7 +196,7 @@ const CoachSchedulePage = () => {
             Jadwal Ketersediaan
           </h1>
           <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
-            Atur hari dan jam kerja Anda. Slot yang sudah terisi booking Member tidak dapat dinonaktifkan.
+            Atur ketersediaan per jam. Slot yang sudah terisi booking Member tidak dapat dinonaktifkan.
           </p>
         </div>
         <Button icon={HiPlus} onClick={() => setModalOpen(true)}>
@@ -171,7 +221,7 @@ const CoachSchedulePage = () => {
           <div>
             <h3 className="font-bold text-slate-900 text-sm">Matriks Jam Ketersediaan Mingguan</h3>
             <p className="text-xs text-slate-500 mt-1">
-              Pilih jam untuk mengatur ketersediaan dalam interval 1 jam.
+              Pilih jam mulai dalam interval penuh satu jam.
             </p>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-slate-500">
@@ -187,9 +237,15 @@ const CoachSchedulePage = () => {
         </div>
         <div className="space-y-2.5">
           {DAYS_OF_WEEK.map((dayName, dayIdx) => {
-            const daySlots = TIME_SLOTS.slice(0, -1).map((slot) => {
+            const daySlots = HOURLY_TIME_SLOTS.map((slot) => {
+              const endHour = Number(slot.slice(0, 2)) + 1;
+              const slotEnd = `${String(endHour).padStart(2, '0')}:00`;
               const matched = schedules.find(
-                (s) => Number(s.dayOfWeek) === dayIdx && s.startTime <= slot && s.endTime > slot
+                (s) =>
+                  Number(s.dayOfWeek) === dayIdx &&
+                  s.isAvailable &&
+                  s.startTime <= slot &&
+                  s.endTime >= slotEnd
               );
               return { slot, isAvailable: Boolean(matched?.isAvailable) };
             });
@@ -216,6 +272,7 @@ const CoachSchedulePage = () => {
                       key={slot}
                       type="button"
                       onClick={() => handleQuickMatrixToggle(dayIdx, slot)}
+                      disabled={availabilitySaving}
                       aria-pressed={isAvailable}
                       className={`min-w-[2.9rem] rounded-md border px-1.5 py-1.5 text-center text-[11px] font-semibold transition-colors ${
                         isAvailable
@@ -235,6 +292,30 @@ const CoachSchedulePage = () => {
 
       {/* Schedule by Day */}
       <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-slate-900">Daftar Jadwal</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={allScheduleIds.length === 0}
+              onClick={() =>
+                setSelectedScheduleIds(allSchedulesSelected ? [] : allScheduleIds)
+              }
+            >
+              {allSchedulesSelected ? 'Batal pilih semua' : 'Pilih semua'}
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              icon={HiTrash}
+              disabled={selectedScheduleIds.length === 0}
+              onClick={() => setDeleteModalOpen(true)}
+            >
+              Hapus pilihan ({selectedScheduleIds.length})
+            </Button>
+          </div>
+        </div>
         {DAYS_OF_WEEK.map((day, dayIndex) => {
           const daySchedules = groupedByDay[dayIndex] || [];
 
@@ -260,6 +341,13 @@ const CoachSchedulePage = () => {
                           : 'bg-gray-50 border-gray-200'
                       }`}
                     >
+                      <input
+                        type="checkbox"
+                        checked={selectedScheduleIds.includes(schedule.id)}
+                        onChange={() => toggleScheduleSelection(schedule.id)}
+                        aria-label={`Pilih jadwal ${day} ${schedule.startTime} sampai ${schedule.endTime}`}
+                        className="h-4 w-4 shrink-0 rounded border-gray-300 text-emerald-700 focus:ring-emerald-600"
+                      />
                       <div className="flex items-center gap-3">
                         <HiClock className={`w-4 h-4 ${schedule.isAvailable ? 'text-emerald-600' : 'text-gray-400'}`} />
                         <span className="text-sm font-medium text-gray-900">
@@ -273,6 +361,7 @@ const CoachSchedulePage = () => {
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => handleToggle(schedule.id, schedule.isAvailable)}
+                          disabled={availabilitySaving}
                           className={`p-1.5 rounded-lg transition-colors ${
                             schedule.isAvailable
                               ? 'text-amber-600 hover:bg-amber-50'
@@ -303,6 +392,42 @@ const CoachSchedulePage = () => {
         })}
       </div>
 
+      <Modal
+        isOpen={deleteModalOpen}
+        onClose={() => !deletingSchedules && setDeleteModalOpen(false)}
+        title="Hapus jadwal terpilih"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-600">
+            Hapus {selectedScheduleIds.length} slot jadwal yang dipilih? Slot dengan booking
+            member terkonfirmasi tidak dapat dihapus.
+          </p>
+          {errorMsg && (
+            <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+              {errorMsg}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              disabled={deletingSchedules}
+              onClick={() => setDeleteModalOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              icon={HiTrash}
+              loading={deletingSchedules}
+              onClick={handleDeleteSelected}
+            >
+              Hapus jadwal
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       {/* Add Schedule Modal */}
       <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Tambah Jadwal" size="sm">
         <div className="space-y-4">
@@ -320,7 +445,7 @@ const CoachSchedulePage = () => {
               label="Mulai"
               value={formData.startTime}
               onChange={(e) => setFormData((p) => ({ ...p, startTime: e.target.value }))}
-              options={TIME_SLOTS.map((t) => ({ value: t, label: t }))}
+              options={HOURLY_TIME_SLOTS.map((t) => ({ value: t, label: t }))}
               required
             />
             <Select
@@ -328,7 +453,7 @@ const CoachSchedulePage = () => {
               label="Selesai"
               value={formData.endTime}
               onChange={(e) => setFormData((p) => ({ ...p, endTime: e.target.value }))}
-              options={TIME_SLOTS.filter((t) => t > formData.startTime).map((t) => ({ value: t, label: t }))}
+              options={HOURLY_END_TIME_SLOTS.filter((t) => t > formData.startTime).map((t) => ({ value: t, label: t }))}
               required
             />
           </div>

@@ -5,6 +5,8 @@ import { getMyBookings, cancelBooking, memberConfirmBooking } from '../../servic
 import { getMemberActivePackages } from '../../services/memberPackageService';
 import BookingCard from '../../components/booking/BookingCard';
 import Spinner from '../../components/common/Spinner';
+import Modal from '../../components/common/Modal';
+import Button from '../../components/common/Button';
 import { BOOKING_STATUS } from '../../utils/constants';
 import {
   HiClipboardDocumentList,
@@ -20,6 +22,7 @@ const MyBookingsPage = () => {
   const [activePackages, setActivePackages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [cancellingId, setCancellingId] = useState(null);
+  const [cancelConfirmationId, setCancelConfirmationId] = useState(null);
   const [confirmingId, setConfirmingId] = useState(null);
   const [viewMode, setViewMode] = useState('list');
   const [calendarMonth, setCalendarMonth] = useState(() => {
@@ -53,16 +56,40 @@ const MyBookingsPage = () => {
   };
 
   useEffect(() => {
-    fetchBookings();
-  }, [userProfile]);
+    let active = true;
+    const uid = userProfile?.uid;
+    if (!uid) {
+      Promise.resolve().then(() => {
+        if (active) setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    Promise.all([getMyBookings(uid), getMemberActivePackages(uid)])
+      .then(([bookingsData, packagesData]) => {
+        if (!active) return;
+        setBookings(bookingsData);
+        setActivePackages(packagesData);
+      })
+      .catch((err) => {
+        console.error('Error fetching bookings:', err);
+        if (active) setError(err?.message || 'Gagal memuat data booking.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userProfile?.uid]);
 
   const handleCancel = async (bookingId) => {
-    if (!window.confirm('Apakah Anda yakin ingin membatalkan booking ini? Pembatalan mandiri hanya dapat dilakukan minimal 24 jam sebelum sesi dimulai.')) return;
-
     setCancellingId(bookingId);
     setError('');
     try {
       await cancelBooking(bookingId);
+      setCancelConfirmationId(null);
       setSuccess('Booking berhasil dibatalkan dan kuota sesi telah dikembalikan ke paket aktif.');
       await fetchBookings();
       setTimeout(() => setSuccess(''), 4000);
@@ -417,7 +444,7 @@ const MyBookingsPage = () => {
             <BookingCard
               key={booking.id}
               booking={booking}
-              onCancel={handleCancel}
+              onCancel={(id) => setCancelConfirmationId(id)}
               onMemberConfirm={handleMemberConfirm}
               cancelLoading={cancellingId === booking.id}
               confirmLoading={confirmingId === booking.id}
@@ -425,6 +452,41 @@ const MyBookingsPage = () => {
           ))}
         </div>
       )}
+
+      <Modal
+        isOpen={Boolean(cancelConfirmationId)}
+        onClose={() => !cancellingId && setCancelConfirmationId(null)}
+        title="Konfirmasi pembatalan sesi"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-600">
+            Apakah Anda yakin ingin membatalkan sesi ini? Pembatalan hanya dapat dilakukan minimal
+            24 jam sebelum sesi dimulai.
+          </p>
+          {error && (
+            <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              disabled={Boolean(cancellingId)}
+              onClick={() => setCancelConfirmationId(null)}
+            >
+              Jangan batalkan
+            </Button>
+            <Button
+              variant="danger"
+              loading={Boolean(cancellingId)}
+              onClick={() => handleCancel(cancelConfirmationId)}
+            >
+              Ya, batalkan sesi
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

@@ -11,6 +11,7 @@ import {
   HiTrash,
 } from 'react-icons/hi2';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDialog } from '../../contexts/DialogContext';
 import { apiRequest, resolveAssetUrl } from '../../config/api';
 import Modal from '../common/Modal';
 
@@ -191,6 +192,7 @@ const parseSectionsText = (text = '') =>
 
 export default function NewsSection() {
   const { isAdmin } = useAuth();
+  const { showAlert } = useDialog();
   const [articles, setArticles] = useState(newsArticles);
   const [selectedArticle, setSelectedArticle] = useState(null);
   const readerRef = useRef(null);
@@ -344,7 +346,7 @@ export default function NewsSection() {
       }
       setDeleteTarget(null);
     } catch (err) {
-      alert(err?.message || 'Gagal menghapus berita.');
+      await showAlert(err?.message || 'Gagal menghapus berita.', { title: 'Gagal', variant: 'danger' });
     } finally {
       setDeleting(false);
     }

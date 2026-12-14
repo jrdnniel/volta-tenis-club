@@ -8,9 +8,6 @@ import {
   resetToOfficialPackages,
 } from '../../services/packageService';
 import { formatCurrency } from '../../utils/formatters';
-import Card from '../../components/common/Card';
-import Button from '../../components/common/Button';
-import Badge from '../../components/common/Badge';
 import Modal from '../../components/common/Modal';
 import Spinner from '../../components/common/Spinner';
 import {
@@ -23,9 +20,7 @@ import {
   HiInformationCircle,
   HiCheckCircle,
   HiCheck,
-  HiCalendarDays,
   HiTag,
-  HiMapPin,
   HiArrowPath,
   HiMagnifyingGlass,
   HiExclamationTriangle,
@@ -92,7 +87,21 @@ const PackagesPage = () => {
   };
 
   useEffect(() => {
-    fetchPackagesData();
+    let active = true;
+    getAllPackages()
+      .then((data) => {
+        if (active) setPackages(data);
+      })
+      .catch((err) => {
+        console.error('Error fetching packages:', err);
+        if (active) setError('Gagal memuat paket pelatihan.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleOpenAddModal = (presetCategory = 'basecamp') => {
@@ -198,7 +207,7 @@ const PackagesPage = () => {
       setSuccess(`Status paket "${pkg.name}" diubah menjadi ${!pkg.isActive ? 'Aktif' : 'Nonaktif'}.`);
       await fetchPackagesData();
       setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
+    } catch {
       setError('Gagal mengubah status paket.');
     }
   };
@@ -218,7 +227,7 @@ const PackagesPage = () => {
       setPackageToDelete(null);
       await fetchPackagesData();
       setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
+    } catch {
       setError('Gagal menghapus paket.');
     } finally {
       setDeleting(false);

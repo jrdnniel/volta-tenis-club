@@ -1,8 +1,9 @@
 import express from 'express';
 import crypto from 'crypto';
-import { query } from '../config/db.js';
+import { query, withTransaction } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { parseJsonSafe } from '../utils/mappers.js';
+import { clampText, sanitizeMediaUrl } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -147,45 +148,54 @@ export const DEFAULT_NEWS_ARTICLES = [
   },
 ];
 
+const DEFAULT_NEWS_IMAGE =
+  'https://images.unsplash.com/photo-1595435934249-5df7ed86e1c0?auto=format&fit=crop&w=1200&q=80';
+
+const sanitizeActionTo = (value) => {
+  const raw = String(value || '').trim();
+  if (!raw) return '/dashboard/booking';
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw.slice(0, 255);
+  return '/dashboard/booking';
+};
+
 const normalizeArticle = (raw, fallbackId = null) => {
   const src = raw && typeof raw === 'object' ? raw : {};
   const fc = src.fullContent && typeof src.fullContent === 'object' ? src.fullContent : {};
   const sections = Array.isArray(fc.sections)
     ? fc.sections
         .map((s) => ({
-          heading: String(s?.heading || '').trim(),
-          text: String(s?.text || '').trim(),
+          heading: clampText(s?.heading || '', 255),
+          text: clampText(s?.text || '', 5000),
         }))
         .filter((s) => s.heading || s.text)
     : [];
 
+  const safeImage = sanitizeMediaUrl(src.image, { allowEmpty: true });
+
   return {
     id: String(src.id || fallbackId || crypto.randomUUID()),
-    title: String(src.title || '').trim(),
-    category: String(src.category || 'Info Klub').trim(),
-    date: String(src.date || '').trim(),
-    readTime: String(src.readTime || '3 mnt baca').trim(),
-    image:
-      String(src.image || '').trim() ||
-      'https://images.unsplash.com/photo-1595435934249-5df7ed86e1c0?auto=format&fit=crop&w=1200&q=80',
-    excerpt: String(src.excerpt || '').trim(),
-    author: String(src.author || 'Tim Volta').trim(),
-    authorRole: String(src.authorRole || 'Manajemen Volta').trim(),
+    title: clampText(src.title || '', 255),
+    category: clampText(src.category || 'Info Klub', 100),
+    date: clampText(src.date || '', 50),
+    readTime: clampText(src.readTime || '3 mnt baca', 50),
+    image: safeImage || DEFAULT_NEWS_IMAGE,
+    excerpt: clampText(src.excerpt || '', 1000),
+    author: clampText(src.author || 'Tim Volta', 150),
+    authorRole: clampText(src.authorRole || 'Manajemen Volta', 150),
     fullContent: {
-      lead: String(fc.lead || src.excerpt || '').trim(),
+      lead: clampText(fc.lead || src.excerpt || '', 2000),
       sections,
-      coachTip: String(fc.coachTip || '').trim(),
-      actionTo: String(fc.actionTo || '/dashboard/booking').trim(),
-      actionLabel: String(fc.actionLabel || 'Pesan Sesi Latihan').trim(),
+      coachTip: clampText(fc.coachTip || '', 1000),
+      actionTo: sanitizeActionTo(fc.actionTo),
+      actionLabel: clampText(fc.actionLabel || 'Pesan Sesi Latihan', 100),
     },
   };
 };
 
-const getNewsList = async () => {
-  const rows = await query(
-    'SELECT config_json FROM club_settings WHERE setting_key = ? LIMIT 1',
-    [SETTING_KEY]
-  );
+const getNewsList = async (conn = null) => {
+  const rows = conn
+    ? (await conn.execute('SELECT config_json FROM club_settings WHERE setting_key = ? LIMIT 1 FOR UPDATE', [SETTING_KEY]))[0]
+    : await query('SELECT config_json FROM club_settings WHERE setting_key = ? LIMIT 1', [SETTING_KEY]);
   if (rows.length > 0) {
     const parsed = parseJsonSafe(rows[0].config_json, null);
     if (Array.isArray(parsed)) {
@@ -195,13 +205,16 @@ const getNewsList = async () => {
   return DEFAULT_NEWS_ARTICLES.map((a) => normalizeArticle(a));
 };
 
-const saveNewsList = async (articles, uid) => {
-  await query(
-    `INSERT INTO club_settings (setting_key, config_json, updated_by)
+const saveNewsList = async (articles, uid, conn = null) => {
+  const sql = `INSERT INTO club_settings (setting_key, config_json, updated_by)
      VALUES (?, ?, ?)
-     ON DUPLICATE KEY UPDATE config_json = VALUES(config_json), updated_by = VALUES(updated_by)`,
-    [SETTING_KEY, JSON.stringify(articles), uid || null]
-  );
+     ON DUPLICATE KEY UPDATE config_json = VALUES(config_json), updated_by = VALUES(updated_by)`;
+  const params = [SETTING_KEY, JSON.stringify(articles), uid || null];
+  if (conn) {
+    await conn.execute(sql, params);
+  } else {
+    await query(sql, params);
+  }
 };
 
 router.get('/', async (_req, res, next) => {
@@ -219,9 +232,12 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res, next) => {
     if (!article.title) {
       return res.status(400).json({ error: 'Judul berita wajib diisi.' });
     }
-    const existing = await getNewsList();
-    const updated = [article, ...existing];
-    await saveNewsList(updated, req.user.uid);
+    const updated = await withTransaction(async (conn) => {
+      const existing = await getNewsList(conn);
+      const nextList = [article, ...existing];
+      await saveNewsList(nextList, req.user.uid, conn);
+      return nextList;
+    });
     res.status(201).json({ article, articles: updated });
   } catch (err) {
     next(err);
@@ -231,17 +247,22 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res, next) => {
 router.put('/:id', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const targetId = String(req.params.id);
-    const existing = await getNewsList();
-    const idx = existing.findIndex((a) => String(a.id) === targetId);
-    if (idx === -1) {
-      return res.status(404).json({ error: 'Berita tidak ditemukan.' });
-    }
     const updatedArticle = normalizeArticle({ ...req.body, id: targetId }, targetId);
     if (!updatedArticle.title) {
       return res.status(400).json({ error: 'Judul berita wajib diisi.' });
     }
-    const updated = existing.map((a, i) => (i === idx ? updatedArticle : a));
-    await saveNewsList(updated, req.user.uid);
+    const updated = await withTransaction(async (conn) => {
+      const existing = await getNewsList(conn);
+      const idx = existing.findIndex((a) => String(a.id) === targetId);
+      if (idx === -1) {
+        const err = new Error('Berita tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      const nextList = existing.map((a, i) => (i === idx ? updatedArticle : a));
+      await saveNewsList(nextList, req.user.uid, conn);
+      return nextList;
+    });
     res.json({ article: updatedArticle, articles: updated });
   } catch (err) {
     next(err);
@@ -251,9 +272,17 @@ router.put('/:id', requireAuth, requireRole('admin'), async (req, res, next) => 
 router.delete('/:id', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const targetId = String(req.params.id);
-    const existing = await getNewsList();
-    const updated = existing.filter((a) => String(a.id) !== targetId);
-    await saveNewsList(updated, req.user.uid);
+    const updated = await withTransaction(async (conn) => {
+      const existing = await getNewsList(conn);
+      const nextList = existing.filter((a) => String(a.id) !== targetId);
+      if (nextList.length === existing.length) {
+        const err = new Error('Berita tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      await saveNewsList(nextList, req.user.uid, conn);
+      return nextList;
+    });
     res.json({ success: true, articles: updated });
   } catch (err) {
     next(err);

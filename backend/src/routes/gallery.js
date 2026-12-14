@@ -4,9 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
-import { query } from '../config/db.js';
+import { query, withTransaction } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { parseJsonSafe } from '../utils/mappers.js';
+import { createMimeFileFilter, extensionForMime } from '../utils/uploadSecurity.js';
+import { clampText, sanitizeMediaUrl } from '../utils/validation.js';
 
 const router = express.Router();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +20,7 @@ const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
 const landingStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, landingUploadsDir),
   filename: (_req, file, cb) => {
-    const ext = (path.extname(file.originalname || '') || '.bin').toLowerCase();
+    const ext = extensionForMime(file.mimetype) || '.bin';
     cb(null, `media-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`);
   },
 });
@@ -26,8 +28,8 @@ const landingStorage = multer.diskStorage({
 const uploadMedia = multer({
   storage: landingStorage,
   limits: { fileSize: MAX_FILE_SIZE },
-  fileFilter: (_req, file, cb) => {
-    const allowedMimes = [
+  fileFilter: createMimeFileFilter(
+    [
       'image/jpeg',
       'image/jpg',
       'image/png',
@@ -37,17 +39,9 @@ const uploadMedia = multer({
       'video/webm',
       'video/ogg',
       'video/quicktime',
-    ];
-    if (file.mimetype && allowedMimes.includes(file.mimetype.toLowerCase())) {
-      cb(null, true);
-    } else {
-      cb(
-        new Error(
-          'Format file harus berupa gambar (JPG, PNG, WebP, GIF) atau video (MP4, WebM, MOV, OGG) maksimal 25MB.'
-        )
-      );
-    }
-  },
+    ],
+    'Format file harus berupa gambar (JPG, PNG, WebP, GIF) atau video (MP4, WebM, MOV, OGG) maksimal 25MB.'
+  ),
 });
 
 const SETTING_KEY = 'landing_gallery';
@@ -83,21 +77,21 @@ const normalizeItem = (raw, fallbackId = null) => {
   const src = raw && typeof raw === 'object' ? raw : {};
   const validTypes = ['foto', 'video', 'acara'];
   const type = validTypes.includes(src.type) ? src.type : 'foto';
+  const safeMedia = sanitizeMediaUrl(src.mediaUrl || src.image || '', { allowEmpty: true });
   return {
     id: String(src.id || fallbackId || crypto.randomUUID()),
     type,
-    title: String(src.title || '').trim(),
-    mediaUrl: String(src.mediaUrl || src.image || '').trim(),
-    eventDate: String(src.eventDate || '').trim(),
-    description: String(src.description || '').trim(),
+    title: clampText(src.title || '', 255),
+    mediaUrl: safeMedia ?? '',
+    eventDate: clampText(src.eventDate || '', 50),
+    description: clampText(src.description || '', 2000),
   };
 };
 
-const getGalleryList = async () => {
-  const rows = await query(
-    'SELECT config_json FROM club_settings WHERE setting_key = ? LIMIT 1',
-    [SETTING_KEY]
-  );
+const getGalleryList = async (conn = null) => {
+  const rows = conn
+    ? (await conn.execute('SELECT config_json FROM club_settings WHERE setting_key = ? LIMIT 1 FOR UPDATE', [SETTING_KEY]))[0]
+    : await query('SELECT config_json FROM club_settings WHERE setting_key = ? LIMIT 1', [SETTING_KEY]);
   if (rows.length > 0) {
     const parsed = parseJsonSafe(rows[0].config_json, null);
     if (Array.isArray(parsed)) {
@@ -107,20 +101,23 @@ const getGalleryList = async () => {
   return DEFAULT_GALLERY_ITEMS.map((item) => normalizeItem(item));
 };
 
-const saveGalleryList = async (items, uid) => {
-  await query(
-    `INSERT INTO club_settings (setting_key, config_json, updated_by)
+const saveGalleryList = async (items, uid, conn = null) => {
+  const sql = `INSERT INTO club_settings (setting_key, config_json, updated_by)
      VALUES (?, ?, ?)
-     ON DUPLICATE KEY UPDATE config_json = VALUES(config_json), updated_by = VALUES(updated_by)`,
-    [SETTING_KEY, JSON.stringify(items), uid || null]
-  );
+     ON DUPLICATE KEY UPDATE config_json = VALUES(config_json), updated_by = VALUES(updated_by)`;
+  const params = [SETTING_KEY, JSON.stringify(items), uid || null];
+  if (conn) {
+    await conn.execute(sql, params);
+  } else {
+    await query(sql, params);
+  }
 };
 
 router.post(
   '/upload',
   requireAuth,
   requireRole('admin'),
-  (req, res, next) => {
+  (req, res, _next) => {
     uploadMedia.single('file')(req, res, (err) => {
       if (err) {
         if (err.code === 'LIMIT_FILE_SIZE') {
@@ -155,11 +152,14 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const item = normalizeItem(req.body);
     if (!item.title || !item.mediaUrl) {
-      return res.status(400).json({ error: 'Judul dan URL media wajib diisi.' });
+      return res.status(400).json({ error: 'Judul dan URL media yang valid wajib diisi.' });
     }
-    const existing = await getGalleryList();
-    const updated = [...existing, item];
-    await saveGalleryList(updated, req.user.uid);
+    const updated = await withTransaction(async (conn) => {
+      const existing = await getGalleryList(conn);
+      const nextList = [...existing, item];
+      await saveGalleryList(nextList, req.user.uid, conn);
+      return nextList;
+    });
     res.status(201).json({ item, items: updated });
   } catch (err) {
     next(err);
@@ -169,17 +169,22 @@ router.post('/', requireAuth, requireRole('admin'), async (req, res, next) => {
 router.put('/:id', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const targetId = String(req.params.id);
-    const existing = await getGalleryList();
-    const idx = existing.findIndex((i) => String(i.id) === targetId);
-    if (idx === -1) {
-      return res.status(404).json({ error: 'Item galeri tidak ditemukan.' });
-    }
     const updatedItem = normalizeItem({ ...req.body, id: targetId }, targetId);
     if (!updatedItem.title || !updatedItem.mediaUrl) {
-      return res.status(400).json({ error: 'Judul dan URL media wajib diisi.' });
+      return res.status(400).json({ error: 'Judul dan URL media yang valid wajib diisi.' });
     }
-    const updated = existing.map((i, pos) => (pos === idx ? updatedItem : i));
-    await saveGalleryList(updated, req.user.uid);
+    const updated = await withTransaction(async (conn) => {
+      const existing = await getGalleryList(conn);
+      const idx = existing.findIndex((i) => String(i.id) === targetId);
+      if (idx === -1) {
+        const err = new Error('Item galeri tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      const nextList = existing.map((i, pos) => (pos === idx ? updatedItem : i));
+      await saveGalleryList(nextList, req.user.uid, conn);
+      return nextList;
+    });
     res.json({ item: updatedItem, items: updated });
   } catch (err) {
     next(err);
@@ -189,9 +194,17 @@ router.put('/:id', requireAuth, requireRole('admin'), async (req, res, next) => 
 router.delete('/:id', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const targetId = String(req.params.id);
-    const existing = await getGalleryList();
-    const updated = existing.filter((i) => String(i.id) !== targetId);
-    await saveGalleryList(updated, req.user.uid);
+    const updated = await withTransaction(async (conn) => {
+      const existing = await getGalleryList(conn);
+      const nextList = existing.filter((i) => String(i.id) !== targetId);
+      if (nextList.length === existing.length) {
+        const err = new Error('Item galeri tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      await saveGalleryList(nextList, req.user.uid, conn);
+      return nextList;
+    });
     res.json({ success: true, items: updated });
   } catch (err) {
     next(err);

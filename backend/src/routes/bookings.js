@@ -16,62 +16,18 @@ import {
   isHeadCoachPackage,
   isJuniorGroupBooking,
 } from '../utils/bookingPolicies.js';
+import { applyPaginationHeaders, parsePagination } from '../utils/pagination.js';
+import {
+  BASECAMP_LOCATION_CAP,
+  RAIN_CONDITIONS,
+  getMinutesGap,
+  isTimeOverlap,
+  mapBookingAvailability,
+  resolveLocationId,
+  restorePackageSession,
+} from '../services/bookingDomain.js';
 
 const router = express.Router();
-
-const isTimeOverlap = (start1, end1, start2, end2) => start1 < end2 && start2 < end1;
-
-const toMinutes = (hhmm = '00:00') => {
-  const [h, m] = String(hhmm).split(':').map((n) => parseInt(n, 10) || 0);
-  return h * 60 + m;
-};
-
-const getMinutesGap = (start1, end1, start2, end2) => {
-  if (isTimeOverlap(start1, end1, start2, end2)) return 0;
-  const s1 = toMinutes(start1);
-  const e1 = toMinutes(end1);
-  const s2 = toMinutes(start2);
-  const e2 = toMinutes(end2);
-  if (e1 <= s2) return s2 - e1;
-  if (e2 <= s1) return s1 - e2;
-  return 0;
-};
-
-const BASECAMP_LOCATION_CAP = {
-  kosek: 4,
-  karya: 2,
-  emerald: 2,
-};
-
-const resolveLocationId = ({ courtType, courtId, courtLocationId }) => {
-  if (courtType === 'out_basecamp' || courtId === 'out_basecamp') return 'out_basecamp';
-  if (courtLocationId) return courtLocationId;
-  const cid = String(courtId || '').toLowerCase();
-  if (cid.startsWith('kosek')) return 'kosek';
-  if (cid.startsWith('karya')) return 'karya';
-  if (cid.startsWith('emerald')) return 'emerald';
-  return cid || 'basecamp';
-};
-
-const mapBookingAvailability = (row) => {
-  const booking = mapBooking(row);
-  return {
-    id: booking.id,
-    date: booking.date,
-    startTime: booking.startTime,
-    endTime: booking.endTime,
-    status: booking.status,
-    coachId: booking.coachId,
-    coachName: booking.coachName,
-    courtType: booking.courtType,
-    courtId: booking.courtId,
-    courtLocationId: booking.courtLocationId,
-    courtName: booking.courtName,
-    juniorGroupSessionId: booking.juniorGroupSessionId,
-    packageId: booking.packageId,
-    packageName: booking.packageName,
-  };
-};
 
 router.get('/', requireAuth, async (req, res, next) => {
   try {
@@ -80,6 +36,18 @@ router.get('/', requireAuth, async (req, res, next) => {
     if (req.user.role === 'admin' || scope === 'all') {
       if (req.user.role !== 'admin') {
         return res.status(403).json({ error: 'Akses ditolak.' });
+      }
+      const paging = parsePagination(req.query);
+      if (paging.enabled) {
+        const [countRows, rows] = await Promise.all([
+          query('SELECT COUNT(*) AS total FROM bookings'),
+          query('SELECT * FROM bookings ORDER BY date DESC, start_time DESC LIMIT ? OFFSET ?', [
+            paging.limit,
+            paging.offset,
+          ]),
+        ]);
+        applyPaginationHeaders(res, { ...paging, total: Number(countRows[0]?.total || 0) });
+        return res.json(rows.map(mapBooking));
       }
       const rows = await query('SELECT * FROM bookings ORDER BY date DESC, start_time DESC');
       return res.json(rows.map(mapBooking));
@@ -335,7 +303,7 @@ router.post('/', requireAuth, async (req, res, next) => {
 
       if (reqCourtType === 'basecamp' && courtId) {
         const [courtRows] = await conn.execute(
-          'SELECT id FROM courts WHERE id = ? AND is_active = 1 LIMIT 1',
+          'SELECT id FROM courts WHERE id = ? AND is_active = 1 LIMIT 1 FOR UPDATE',
           [courtId]
         );
         if (courtRows.length === 0) {
@@ -347,7 +315,7 @@ router.post('/', requireAuth, async (req, res, next) => {
       let coachProfile = null;
       if (coachId && coachId !== 'auto_by_admin') {
         const [coachRows] = await conn.execute(
-          "SELECT uid, display_name FROM users WHERE uid = ? AND role = 'coach' AND is_active = 1 LIMIT 1 FOR UPDATE",
+          "SELECT uid, display_name, email, phone, photo_url, specialty FROM users WHERE uid = ? AND role = 'coach' AND is_active = 1 LIMIT 1 FOR UPDATE",
           [coachId]
         );
         if (coachRows.length === 0) {
@@ -356,6 +324,8 @@ router.post('/', requireAuth, async (req, res, next) => {
           throw err;
         }
         coachProfile = coachRows[0];
+        // Identitas coach selalu diambil dari database, bukan dari input klien.
+        coachName = coachProfile.display_name || '';
         if (
           req.user.role !== 'admin' &&
           !isCoachAllowedForPackage(bookingPackage || b, coachProfile.display_name)
@@ -654,10 +624,10 @@ router.post('/', requireAuth, async (req, res, next) => {
           bookingPackage?.package_name || (req.user.role === 'admin' ? b.packageName || '' : ''),
           coachId || 'auto_by_admin',
           coachName || '',
-          b.coachEmail || '',
-          b.coachPhone || '',
-          b.coachPhoto || null,
-          b.coachSpecialty || '',
+          coachProfile?.email || '',
+          coachProfile?.phone || '',
+          coachProfile?.photo_url || null,
+          coachProfile?.specialty || '',
           date,
           startTime,
           endTime,
@@ -674,11 +644,21 @@ router.post('/', requireAuth, async (req, res, next) => {
           b.isIndoor ? 1 : 0,
           b.rainPolicy || '',
           b.outBasecampDescription || '',
-          b.paymentStatus || 'paid',
-          b.paymentMethod || 'va_bank',
-          b.paymentBank || 'BCA',
-          Number(b.paidAmount) || 0,
-          toMysqlDatetime(b.paidAt) || new Date(),
+          req.user.role === 'admin'
+            ? b.paymentStatus || bookingPackage?.payment_status || 'paid'
+            : bookingPackage?.payment_status || 'paid',
+          req.user.role === 'admin'
+            ? b.paymentMethod || bookingPackage?.payment_method || 'va_bank'
+            : bookingPackage?.payment_method || 'va_bank',
+          req.user.role === 'admin'
+            ? b.paymentBank || bookingPackage?.payment_bank || 'BCA'
+            : bookingPackage?.payment_bank || 'BCA',
+          req.user.role === 'admin'
+            ? Number(b.paidAmount) || Number(bookingPackage?.paid_amount || bookingPackage?.package_price || 0)
+            : Number(bookingPackage?.paid_amount || bookingPackage?.package_price || 0),
+          req.user.role === 'admin'
+            ? toMysqlDatetime(b.paidAt) || bookingPackage?.paid_at || new Date()
+            : bookingPackage?.paid_at || new Date(),
         ]
       );
 
@@ -690,7 +670,7 @@ router.post('/', requireAuth, async (req, res, next) => {
           [
             crypto.randomUUID(),
             'Jadwal Melatih Baru',
-            `${b.userName || req.user.display_name || 'Member'} menjadwalkan sesi pada ${date} (${startTime} - ${endTime}) di ${courtName || 'Lapangan Volta'}.`,
+            `${userRows[0].display_name || 'Member'} menjadwalkan sesi pada ${date} (${startTime} - ${endTime}) di ${courtName || 'Lapangan Volta'}.`,
             id,
             coachId,
             coachName || '',
@@ -770,7 +750,7 @@ router.patch('/:id/assign-court', requireAuth, requireRole('admin'), async (req,
 
 router.patch('/:id/assign-coach', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
-    const { coachId, coachName, coachEmail = '', coachPhone = '' } = req.body || {};
+    const { coachId } = req.body || {};
 
     await withTransaction(async (conn) => {
       const [rows] = await conn.execute('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [req.params.id]);
@@ -781,7 +761,29 @@ router.patch('/:id/assign-coach', requireAuth, requireRole('admin'), async (req,
       }
       const targetBooking = rows[0];
 
+      let resolvedCoachName = '';
+      let resolvedCoachEmail = '';
+      let resolvedCoachPhone = '';
+      let resolvedCoachPhoto = null;
+      let resolvedCoachSpecialty = '';
+
       if (coachId && coachId !== 'auto_by_admin') {
+        const [coachProfileRows] = await conn.execute(
+          "SELECT uid, display_name, email, phone, photo_url, specialty FROM users WHERE uid = ? AND role = 'coach' AND is_active = 1 LIMIT 1 FOR UPDATE",
+          [coachId]
+        );
+        if (coachProfileRows.length === 0) {
+          const err = new Error('Pelatih tidak ditemukan atau tidak aktif.');
+          err.status = 400;
+          throw err;
+        }
+        const cp = coachProfileRows[0];
+        resolvedCoachName = cp.display_name || '';
+        resolvedCoachEmail = cp.email || '';
+        resolvedCoachPhone = cp.phone || '';
+        resolvedCoachPhoto = cp.photo_url || null;
+        resolvedCoachSpecialty = cp.specialty || '';
+
         const [coachRows] = await conn.execute(
           "SELECT * FROM bookings WHERE coach_id = ? AND date = ? AND status = 'confirmed' AND id != ? FOR UPDATE",
           [coachId, targetBooking.date, req.params.id]
@@ -810,7 +812,7 @@ router.patch('/:id/assign-coach', requireAuth, requireRole('admin'), async (req,
 
         if (conflict) {
           const err = new Error(
-            `Pelatih ${coachName || ''} tidak dapat ditugaskan karena memiliki jadwal pada jam ${conflict.start_time} - ${conflict.end_time} (termasuk aturan jeda perjalanan 1 jam Out Basecamp/antar lokasi).`
+            `Pelatih ${resolvedCoachName || ''} tidak dapat ditugaskan karena memiliki jadwal pada jam ${conflict.start_time} - ${conflict.end_time} (termasuk aturan jeda perjalanan 1 jam Out Basecamp/antar lokasi).`
           );
           err.status = 409;
           throw err;
@@ -819,9 +821,18 @@ router.patch('/:id/assign-coach', requireAuth, requireRole('admin'), async (req,
 
       await conn.execute(
         `UPDATE bookings
-         SET coach_id = ?, coach_name = ?, coach_email = ?, coach_phone = ?, assigned_coach_by_admin = ?, assigned_coach_at = NOW()
+         SET coach_id = ?, coach_name = ?, coach_email = ?, coach_phone = ?, coach_photo = ?, coach_specialty = ?, assigned_coach_by_admin = ?, assigned_coach_at = NOW()
          WHERE id = ?`,
-        [coachId, coachName, coachEmail, coachPhone, req.user.uid, req.params.id]
+        [
+          coachId || 'auto_by_admin',
+          resolvedCoachName,
+          resolvedCoachEmail,
+          resolvedCoachPhone,
+          resolvedCoachPhoto,
+          resolvedCoachSpecialty,
+          req.user.uid,
+          req.params.id,
+        ]
       );
 
       if (coachId && coachId !== 'auto_by_admin') {
@@ -834,7 +845,7 @@ router.patch('/:id/assign-coach', requireAuth, requireRole('admin'), async (req,
             `Admin menugaskan Anda untuk melatih ${targetBooking.user_name || 'Member'} pada ${targetBooking.date} pukul ${targetBooking.start_time} - ${targetBooking.end_time}.`,
             req.params.id,
             coachId,
-            coachName || '',
+            resolvedCoachName,
             coachId,
             JSON.stringify({ link: '/dashboard/coach-sessions' }),
           ]
@@ -884,23 +895,7 @@ router.post('/:id/cancel', requireAuth, async (req, res, next) => {
 
       // Kembalikan kuota sesi jika booking terkait dengan paket aktif
       if (booking.package_doc_id && booking.status === 'confirmed') {
-        const [pkgRows] = await conn.execute(
-          'SELECT * FROM member_packages WHERE id = ? FOR UPDATE',
-          [booking.package_doc_id]
-        );
-        if (pkgRows.length > 0) {
-          const pkg = pkgRows[0];
-          const deduction = Number(booking.session_deduction || 1);
-          const restored = Math.min(
-            Number(pkg.session_count || 1),
-            Math.round((Number(pkg.remaining_sessions || 0) + deduction) * 10) / 10
-          );
-          const nextUsed = Math.max(0, Math.round((Number(pkg.used_sessions || 0) - deduction) * 10) / 10);
-          await conn.execute(
-            "UPDATE member_packages SET remaining_sessions = ?, used_sessions = ?, status = 'active' WHERE id = ?",
-            [restored, nextUsed, booking.package_doc_id]
-          );
-        }
+        await restorePackageSession(conn, booking);
       }
 
       if (booking.coach_id && booking.coach_id !== 'auto_by_admin') {
@@ -945,6 +940,19 @@ router.post('/:id/member-confirm', requireAuth, async (req, res, next) => {
         const err = new Error('Sesi yang sudah dibatalkan tidak dapat dikonfirmasi.');
         err.status = 400;
         throw err;
+      }
+      if (booking.status === 'completed') {
+        const err = new Error('Sesi ini sudah dikonfirmasi selesai sebelumnya.');
+        err.status = 400;
+        throw err;
+      }
+      if (req.user.role !== 'admin') {
+        const sessionStart = parseWibDateTime(booking.date, booking.start_time);
+        if (sessionStart && sessionStart.getTime() > Date.now()) {
+          const err = new Error('Konfirmasi selesai hanya dapat dilakukan setelah sesi latihan dimulai.');
+          err.status = 400;
+          throw err;
+        }
       }
       if (
         booking.status === 'completed_by_coach' &&
@@ -994,12 +1002,6 @@ router.post('/:id/member-confirm', requireAuth, async (req, res, next) => {
     next(err);
   }
 });
-
-const RAIN_CONDITIONS = {
-  full: { deduction: 1.0, label: 'Latihan > 30 - 60 Menit / Selesai Penuh (Paket Terpakai)' },
-  half_rain: { deduction: 0.0, label: 'Hujan 15 - 30 Menit (Bayar 1/2 Harga via Admin)' },
-  free_rain: { deduction: 0.0, label: 'Hujan < 15 Menit (Free Reschedule)' },
-};
 
 router.post('/:id/report-completed', requireAuth, requireRole('coach', 'admin'), async (req, res, next) => {
   try {

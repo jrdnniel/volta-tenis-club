@@ -17,12 +17,10 @@ import {
   HiMagnifyingGlass,
   HiArrowPath,
   HiCheck,
-  HiUser,
   HiChatBubbleLeftRight,
   HiCalendarDays,
   HiShieldCheck,
   HiCreditCard,
-  HiFunnel,
   HiXMark,
 } from 'react-icons/hi2';
 
@@ -58,7 +56,24 @@ const DuesPage = () => {
   };
 
   useEffect(() => {
-    fetchData();
+    let active = true;
+    getAllDuesPaymentsForAdmin()
+      .then((data) => {
+        if (active) setPayments(data);
+      })
+      .catch((err) => {
+        console.error('Error fetching admin dues payments:', err);
+        if (active) setErrorMsg('Gagal memuat data pembayaran.');
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleRefresh = () => {

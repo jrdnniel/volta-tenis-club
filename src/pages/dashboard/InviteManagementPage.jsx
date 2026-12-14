@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDialog } from '../../contexts/DialogContext';
 import { createInviteToken, getAllInviteTokens, deleteInviteToken } from '../../services/inviteService';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
@@ -19,6 +20,7 @@ import { id as localeId } from 'date-fns/locale';
 
 const InviteManagementPage = () => {
   const { currentUser } = useAuth();
+  const { showAlert, showConfirm } = useDialog();
   const [tokens, setTokens] = useState([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -30,6 +32,8 @@ const InviteManagementPage = () => {
   const [generateError, setGenerateError] = useState('');
   const [createdInviteResult, setCreatedInviteResult] = useState(null);
   const [copiedMsgId, setCopiedMsgId] = useState(false);
+
+  const [nowDate] = useState(() => new Date());
 
   const fetchTokens = useCallback(async () => {
     try {
@@ -43,8 +47,21 @@ const InviteManagementPage = () => {
   }, []);
 
   useEffect(() => {
-    fetchTokens();
-  }, [fetchTokens]);
+    let active = true;
+    getAllInviteTokens()
+      .then((data) => {
+        if (active) setTokens(data);
+      })
+      .catch((error) => {
+        console.error('Error fetching tokens:', error);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleGenerate = async (e) => {
     e?.preventDefault();
@@ -102,18 +119,23 @@ const InviteManagementPage = () => {
   };
 
   const handleDeleteToken = async (tokenId) => {
-    if (!window.confirm('Hapus dan nonaktifkan tautan undangan ini?')) return;
+    const confirmed = await showConfirm('Hapus dan nonaktifkan tautan undangan ini?', {
+      title: 'Hapus Undangan',
+      confirmText: 'Ya, Hapus',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     try {
       await deleteInviteToken(tokenId);
       await fetchTokens();
     } catch (err) {
-      alert(err?.message || 'Gagal menghapus undangan.');
+      await showAlert(err?.message || 'Gagal menghapus undangan.', { title: 'Gagal', variant: 'danger' });
     }
   };
 
   const getTokenStatus = (token) => {
     if (token.isUsed) return { label: 'Terpakai', variant: 'success' };
-    if (token.expiresAt && token.expiresAt < new Date()) return { label: 'Kedaluwarsa', variant: 'danger' };
+    if (token.expiresAt && token.expiresAt < nowDate) return { label: 'Kedaluwarsa', variant: 'danger' };
     return { label: 'Aktif', variant: 'info' };
   };
 
@@ -254,7 +276,7 @@ const InviteManagementPage = () => {
             <div className="space-y-3">
               {tokens.map((token) => {
                 const status = getTokenStatus(token);
-                const isActive = !token.isUsed && (!token.expiresAt || token.expiresAt >= new Date());
+                const isActive = !token.isUsed && (!token.expiresAt || token.expiresAt >= nowDate);
 
                 return (
                   <div

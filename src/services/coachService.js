@@ -19,6 +19,13 @@ export const addCoachSchedule = async (scheduleData) => {
   return data.id;
 };
 
+export const toggleCoachScheduleSlot = async (scheduleData) => {
+  return await apiRequest('/api/coach-schedules/toggle-slot', {
+    method: 'POST',
+    body: JSON.stringify(scheduleData),
+  });
+};
+
 // Update a schedule slot
 export const updateCoachSchedule = async (scheduleId, data) => {
   await apiRequest(`/api/coach-schedules/${encodeURIComponent(scheduleId)}`, {
@@ -31,6 +38,13 @@ export const updateCoachSchedule = async (scheduleId, data) => {
 export const deleteCoachSchedule = async (scheduleId) => {
   await apiRequest(`/api/coach-schedules/${encodeURIComponent(scheduleId)}`, {
     method: 'DELETE',
+  });
+};
+
+export const deleteCoachSchedules = async (scheduleIds) => {
+  return await apiRequest('/api/coach-schedules/bulk', {
+    method: 'DELETE',
+    body: JSON.stringify({ scheduleIds }),
   });
 };
 

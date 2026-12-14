@@ -30,7 +30,7 @@ const BookingCard = ({
     booking.rainCondition === 'free_rain' || booking.rainCondition === 'half_rain';
   const hasPendingRainReport = isReportedByCoach && hasRainCondition;
 
-  const now = Date.now();
+  const [now] = useState(() => Date.now());
   const bookingDate = parseWibDateTime(booking.date, booking.startTime);
   const hoursUntilStart = bookingDate
     ? (bookingDate.getTime() - now) / (3600 * 1000)

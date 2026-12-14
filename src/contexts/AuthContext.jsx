@@ -4,6 +4,7 @@ import { ROLES } from '../utils/constants';
 
 const AuthContext = createContext(null);
 
+// oxlint-disable-next-line react/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
@@ -16,6 +17,7 @@ export const AuthProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
 
   const applyAuthenticatedUser = useCallback((user, token = null) => {
     if (token) {
@@ -34,10 +36,12 @@ export const AuthProvider = ({ children }) => {
   const fetchUserProfile = useCallback(async () => {
     const token = getAuthToken();
     if (!token) {
+      setAuthError('');
       applyAuthenticatedUser(null);
       return null;
     }
     try {
+      setAuthError('');
       const data = await apiRequest('/api/auth/me');
       return applyAuthenticatedUser(data.user);
     } catch (error) {
@@ -45,6 +49,9 @@ export const AuthProvider = ({ children }) => {
       if (error.status === 401 || error.status === 403) {
         setAuthToken(null);
         applyAuthenticatedUser(null);
+        setAuthError('');
+      } else {
+        setAuthError(error.message || 'Gagal terhubung ke server. Periksa koneksi Anda.');
       }
       return null;
     }
@@ -173,6 +180,7 @@ export const AuthProvider = ({ children }) => {
     currentUser,
     userProfile,
     loading,
+    authError,
     register,
     requestRegisterOtp,
     verifyRegisterOtp,

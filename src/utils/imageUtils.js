@@ -58,26 +58,23 @@ const dataUrlToBlob = async (dataUrl) => {
 };
 
 /**
- * Mengunggah foto profil ke server Express (/api/auth/profile/photo)
- * dengan fallback ke compressed Data URL jika upload file gagal.
+ * Mengunggah foto profil ke server Express (/api/auth/profile/photo).
+ * Tidak menggunakan fallback Data URL agar database tidak menyimpan base64 berukuran besar.
  */
 export const uploadProfilePhoto = async (uid, file) => {
   if (!uid) throw new Error('ID Pengguna tidak valid.');
 
   const compressedDataUrl = await cropAndCompressImage(file, 256, 0.78);
+  const blob = await dataUrlToBlob(compressedDataUrl);
+  const formData = new FormData();
+  formData.append('photo', blob, `${uid}.jpg`);
 
-  try {
-    const blob = await dataUrlToBlob(compressedDataUrl);
-    const formData = new FormData();
-    formData.append('photo', blob, `${uid}.jpg`);
-
-    const data = await apiRequest('/api/auth/profile/photo', {
-      method: 'POST',
-      body: formData,
-    });
-    return data.photoURL || compressedDataUrl;
-  } catch (err) {
-    console.warn('Upload file ke backend gagal, menggunakan Data URL terkompresi:', err.message);
-    return compressedDataUrl;
+  const data = await apiRequest('/api/auth/profile/photo', {
+    method: 'POST',
+    body: formData,
+  });
+  if (!data?.photoURL) {
+    throw new Error('Gagal mendapatkan URL foto profil dari server.');
   }
+  return data.photoURL;
 };

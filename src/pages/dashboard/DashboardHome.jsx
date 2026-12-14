@@ -252,8 +252,9 @@ const DashboardHome = () => {
   }, [userProfile, isAdmin, isCoach]);
 
   // 7-day booking chart data (H-3 to H+3 from live bookings)
+  const [chartBaseDate] = useState(() => new Date());
   const weeklyChartData = useMemo(() => {
-    const base = new Date();
+    const base = chartBaseDate;
     const todayIso = toDateStr(base);
     const shortDays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
     const result = [];
@@ -274,7 +275,7 @@ const DashboardHome = () => {
       });
     }
     return result;
-  }, [adminAllBookings]);
+  }, [adminAllBookings, chartBaseDate]);
 
   const maxWeeklyCount = Math.max(4, ...weeklyChartData.map((d) => d.count));
 

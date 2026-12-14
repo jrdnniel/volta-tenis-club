@@ -3,7 +3,7 @@ import crypto from 'crypto';
 const PROOF_URL_PREFIX = '/uploads/proofs/';
 const PROOF_URL_TTL_SECONDS = 15 * 60;
 
-const getSecret = () => String(process.env.JWT_SECRET || '');
+const getSecret = () => String(process.env.PROOF_SIGNING_SECRET || process.env.JWT_SECRET || '');
 
 const signProofName = (filename, expires) =>
   crypto.createHmac('sha256', getSecret()).update(`${filename}:${expires}`).digest('hex');

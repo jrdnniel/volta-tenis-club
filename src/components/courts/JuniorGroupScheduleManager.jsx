@@ -21,16 +21,19 @@ const JuniorGroupScheduleManager = () => {
   const [closingSessionId, setClosingSessionId] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [form, setForm] = useState({
+  const [todayDate] = useState(() => localDateString(new Date()));
+  const [form, setForm] = useState(() => ({
     date: localDateString(new Date()),
     startTime: '08:00',
     venueName: '',
     coachId: '',
-  });
+  }));
 
-  const loadManagerData = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const loadManagerData = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const [sessionRows, coachRows] = await Promise.all([
         getJuniorGroupSessions(true),
@@ -46,8 +49,23 @@ const JuniorGroupScheduleManager = () => {
   }, []);
 
   useEffect(() => {
-    loadManagerData();
-  }, [loadManagerData]);
+    let active = true;
+    Promise.all([getJuniorGroupSessions(true), getAllCoaches()])
+      .then(([sessionRows, coachRows]) => {
+        if (!active) return;
+        setSessions(Array.isArray(sessionRows) ? sessionRows : []);
+        setCoaches(Array.isArray(coachRows) ? coachRows : []);
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError.message || 'Gagal memuat jadwal Junior Group.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleCreateSession = async (event) => {
     event.preventDefault();
@@ -110,7 +128,7 @@ const JuniorGroupScheduleManager = () => {
           <input
             required
             type="date"
-            min={localDateString(new Date())}
+            min={todayDate}
             value={form.date}
             onChange={(event) => setForm((current) => ({ ...current, date: event.target.value }))}
             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"

@@ -25,3 +25,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Upload pengguna (bukti pembayaran & avatar bersifat privat/dinamis)
+backend/uploads/proofs/
+backend/uploads/avatars/
+volta-codebase.xml

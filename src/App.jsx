@@ -17,14 +17,12 @@ const RegisterPage = lazy(() => import('./pages/public/RegisterPage'))
 const ForgotPasswordPage = lazy(() => import('./pages/public/ForgotPasswordPage'))
 const AdminSetupPage = lazy(() => import('./pages/public/AdminSetupPage'))
 const AdminInvitePage = lazy(() => import('./pages/public/AdminInvitePage'))
-const CoachApplyPage = lazy(() => import('./pages/public/CoachApplyPage'))
 
 // Dashboard Pages
 const DashboardHome = lazy(() => import('./pages/dashboard/DashboardHome'))
 const BookingPage = lazy(() => import('./pages/dashboard/BookingPage'))
 const MyBookingsPage = lazy(() => import('./pages/dashboard/MyBookingsPage'))
 const MembersPage = lazy(() => import('./pages/dashboard/MembersPage'))
-const CoachApplicationsPage = lazy(() => import('./pages/dashboard/CoachApplicationsPage'))
 const DuesPage = lazy(() => import('./pages/dashboard/DuesPage'))
 const MyDuesPage = lazy(() => import('./pages/dashboard/MyDuesPage'))
 const CoachSchedulePage = lazy(() => import('./pages/dashboard/CoachSchedulePage'))
@@ -80,10 +78,6 @@ function App() {
       <Route path="/admin/invite/:token" element={<SmoothPageTransition><AdminInvitePage /></SmoothPageTransition>} />
       <Route path="/coach/invite" element={<SmoothPageTransition><AdminInvitePage /></SmoothPageTransition>} />
       <Route path="/coach/invite/:token" element={<SmoothPageTransition><AdminInvitePage /></SmoothPageTransition>} />
-
-      {/* Rekrutmen Coach: Mendukung diakses lewat /careers maupun /coach/apply */}
-      <Route path="/careers" element={<SmoothPageTransition><CoachApplyPage /></SmoothPageTransition>} />
-      <Route path="/coach/apply" element={<SmoothPageTransition><CoachApplyPage /></SmoothPageTransition>} />
 
       {/* ============================
           PROTECTED DASHBOARD ROUTES
@@ -165,14 +159,6 @@ function App() {
           element={
             <RoleRoute allowedRoles={[ROLES.ADMIN]}>
               <LandingContentPage />
-            </RoleRoute>
-          }
-        />
-        <Route
-          path="coach-applications"
-          element={
-            <RoleRoute allowedRoles={[ROLES.ADMIN]}>
-              <CoachApplicationsPage />
             </RoleRoute>
           }
         />

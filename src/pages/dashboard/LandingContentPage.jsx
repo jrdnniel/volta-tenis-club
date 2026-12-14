@@ -11,6 +11,7 @@ import {
   HiExclamationTriangle,
 } from 'react-icons/hi2';
 import { apiRequest, resolveAssetUrl } from '../../config/api';
+import { useDialog } from '../../contexts/DialogContext';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
 import Modal from '../../components/common/Modal';
@@ -67,6 +68,7 @@ const parseSectionsText = (text = '') =>
     .filter(Boolean);
 
 export default function LandingContentPage() {
+  const { showConfirm } = useDialog();
   const [activeTab, setActiveTab] = useState('gallery');
   const [galleryItems, setGalleryItems] = useState([]);
   const [newsItems, setNewsItems] = useState([]);
@@ -88,25 +90,23 @@ export default function LandingContentPage() {
   const [uploadingNewsFile, setUploadingNewsFile] = useState(false);
   const [savingNews, setSavingNews] = useState(false);
 
-  const loadContent = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const [galRes, newsRes] = await Promise.all([
-        apiRequest('/api/gallery'),
-        apiRequest('/api/news'),
-      ]);
-      setGalleryItems(Array.isArray(galRes?.items) ? galRes.items : []);
-      setNewsItems(Array.isArray(newsRes?.articles) ? newsRes.articles : []);
-    } catch (err) {
-      setError(err?.message || 'Gagal memuat konten landing page.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadContent();
+    let active = true;
+    Promise.all([apiRequest('/api/gallery'), apiRequest('/api/news')])
+      .then(([galRes, newsRes]) => {
+        if (!active) return;
+        setGalleryItems(Array.isArray(galRes?.items) ? galRes.items : []);
+        setNewsItems(Array.isArray(newsRes?.articles) ? newsRes.articles : []);
+      })
+      .catch((err) => {
+        if (active) setError(err?.message || 'Gagal memuat konten landing page.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const showSuccess = (msg) => {
@@ -223,7 +223,12 @@ export default function LandingContentPage() {
       setError('Minimal harus ada 1 item di galeri.');
       return;
     }
-    if (!window.confirm(`Hapus item galeri "${item.title}"?`)) return;
+    const confirmed = await showConfirm(`Hapus item galeri "${item.title}"?`, {
+      title: 'Hapus Item Galeri',
+      confirmText: 'Ya, Hapus',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     setError('');
     try {
       const res = await apiRequest(`/api/gallery/${item.id}`, { method: 'DELETE' });
@@ -305,7 +310,12 @@ export default function LandingContentPage() {
   };
 
   const handleDeleteNews = async (article) => {
-    if (!window.confirm(`Hapus berita "${article.title}"?`)) return;
+    const confirmed = await showConfirm(`Hapus berita "${article.title}"?`, {
+      title: 'Hapus Berita',
+      confirmText: 'Ya, Hapus',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     setError('');
     try {
       const res = await apiRequest(`/api/news/${article.id}`, { method: 'DELETE' });

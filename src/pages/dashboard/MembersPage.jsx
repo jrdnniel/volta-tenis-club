@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
-import { getAllMembers, toggleUserActive, updateUserRole } from '../../services/memberService';
+import { useDialog } from '../../contexts/DialogContext';
+import { getAllMembers, toggleUserActive } from '../../services/memberService';
 import {
   getAllPackageOrders,
   sendPackageExpiringReminder,
   updatePackageRemainingSessions,
 } from '../../services/memberPackageService';
-import Card from '../../components/common/Card';
 import Avatar from '../../components/common/Avatar';
 import Badge from '../../components/common/Badge';
 import Button from '../../components/common/Button';
@@ -19,8 +19,6 @@ import {
   HiMagnifyingGlass,
   HiCheck,
   HiXMark,
-  HiCalendarDays,
-  HiClock,
   HiBellAlert,
   HiExclamationTriangle,
   HiChatBubbleLeftRight,
@@ -34,6 +32,7 @@ import {
 
 const MembersPage = () => {
   const { currentUser } = useAuth();
+  const { showAlert, showPrompt } = useDialog();
   const [members, setMembers] = useState([]);
   const [packages, setPackages] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -64,7 +63,23 @@ const MembersPage = () => {
   };
 
   useEffect(() => {
-    fetchData();
+    let active = true;
+    Promise.all([getAllMembers(), getAllPackageOrders()])
+      .then(([membersData, packagesData]) => {
+        if (!active) return;
+        setMembers(membersData);
+        setPackages(packagesData);
+      })
+      .catch((err) => {
+        console.error('Error fetching members or packages:', err);
+        if (active) setLoadError(err?.message || 'Gagal memuat data anggota dan paket.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleToggleActive = async (uid, currentStatus) => {
@@ -74,18 +89,6 @@ const MembersPage = () => {
       await fetchData();
     } catch (err) {
       console.error('Error toggling status:', err);
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  const handleRoleChange = async (uid, newRole) => {
-    setActionLoading(uid);
-    try {
-      await updateUserRole(uid, newRole);
-      await fetchData();
-    } catch (err) {
-      console.error('Error updating role:', err);
     } finally {
       setActionLoading(null);
     }
@@ -172,7 +175,10 @@ const MembersPage = () => {
   const handleOpenWhatsApp = (member, targetPkg, remaining, total) => {
     let rawPhone = member.phoneNumber || member.phone || targetPkg?.userPhone || '';
     if (!rawPhone) {
-      alert(`Nomor telepon member ${member.displayName} belum terdaftar.`);
+      showAlert(`Nomor telepon member ${member.displayName} belum terdaftar.`, {
+        title: 'Nomor Telepon Tidak Tersedia',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -192,7 +198,7 @@ const MembersPage = () => {
       `Terima kasih dan tetap semangat berlatih! 🔥`;
 
     const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   // Ringkasan Statistik Keseluruhan
@@ -552,26 +558,41 @@ const MembersPage = () => {
                                   <button
                                     type="button"
                                     onClick={async () => {
-                                      const val = window.prompt(
+                                      const val = await showPrompt(
                                         `Sesuaikan sisa kuota sesi "${pkg.packageName}" untuk ${member.displayName}:`,
-                                        String(remainingSessions)
+                                        {
+                                          title: 'Sesuaikan Sisa Kuota Sesi',
+                                          defaultValue: String(remainingSessions),
+                                          inputType: 'number',
+                                          min: 0,
+                                          step: '0.5',
+                                          confirmText: 'Lanjut',
+                                        }
                                       );
                                       if (val === null) return;
                                       const rawVal = parseFloat(String(val).replace(',', '.'));
                                       if (Number.isNaN(rawVal) || rawVal < 0) {
-                                        alert('Sisa kuota paket tidak boleh kurang dari 0 sesi.');
+                                        await showAlert('Sisa kuota paket tidak boleh kurang dari 0 sesi.', {
+                                          title: 'Input Tidak Valid',
+                                          variant: 'warning',
+                                        });
                                         return;
                                       }
                                       const parsed = Math.round(rawVal * 10) / 10;
-                                      const reason = window.prompt(
-                                        'Alasan penyesuaian kuota:',
-                                        'Penyesuaian kuota oleh Admin'
-                                      );
+                                      const reason = await showPrompt('Alasan penyesuaian kuota:', {
+                                        title: 'Alasan Penyesuaian Kuota',
+                                        defaultValue: 'Penyesuaian kuota oleh Admin',
+                                        confirmText: 'Simpan Kuota',
+                                      });
+                                      if (reason === null) return;
                                       try {
                                         await updatePackageRemainingSessions(pkg.id, parsed, reason || '');
                                         await fetchData();
                                       } catch (err) {
-                                        alert(err?.message || 'Gagal menyesuaikan kuota.');
+                                        await showAlert(err?.message || 'Gagal menyesuaikan kuota.', {
+                                          title: 'Gagal',
+                                          variant: 'danger',
+                                        });
                                       }
                                     }}
                                     className="text-xs font-bold text-emerald-800 hover:text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1 rounded-lg transition-colors cursor-pointer"

@@ -8,6 +8,8 @@ import { query, withTransaction } from '../config/db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { mapMemberPackage, parseJsonSafe, toMysqlDatetime } from '../utils/mappers.js';
 import { createProofAccessUrl, verifyProofReference } from '../utils/privateProofs.js';
+import { createMimeFileFilter, extensionForMime } from '../utils/uploadSecurity.js';
+import { applyPaginationHeaders, parsePagination } from '../utils/pagination.js';
 
 const router = express.Router();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -17,7 +19,7 @@ fs.mkdirSync(proofsDir, { recursive: true });
 const proofStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, proofsDir),
   filename: (req, file, cb) => {
-    const ext = (path.extname(file.originalname || '.jpg') || '.jpg').toLowerCase();
+    const ext = extensionForMime(file.mimetype) || '.jpg';
     const safeUid = (req.user?.uid || 'user').replace(/[^a-zA-Z0-9_-]/g, '');
     cb(null, `proof-${safeUid}-${Date.now()}${ext}`);
   },
@@ -26,14 +28,10 @@ const proofStorage = multer.diskStorage({
 const uploadProof = multer({
   storage: proofStorage,
   limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf'];
-    if (file.mimetype && allowedMimes.includes(file.mimetype.toLowerCase())) {
-      cb(null, true);
-    } else {
-      cb(new Error('Format bukti pembayaran harus JPG, PNG, WebP, atau PDF (maksimal 5MB).'));
-    }
-  },
+  fileFilter: createMimeFileFilter(
+    ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf'],
+    'Format bukti pembayaran harus JPG, PNG, WebP, atau PDF (maksimal 5MB).'
+  ),
 });
 
 router.post('/upload-proof', requireAuth, uploadProof.single('proof'), async (req, res, next) => {
@@ -73,9 +71,27 @@ router.get('/my', requireAuth, async (req, res, next) => {
 router.get('/', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const { status } = req.query;
-    const rows = status
-      ? await query('SELECT * FROM member_packages WHERE status = ? ORDER BY created_at DESC', [status])
-      : await query('SELECT * FROM member_packages ORDER BY created_at DESC');
+    const paging = parsePagination(req.query);
+    const whereSql = status ? 'WHERE status = ?' : '';
+    const whereParams = status ? [status] : [];
+
+    if (paging.enabled) {
+      const [countRows, rows] = await Promise.all([
+        query(`SELECT COUNT(*) AS total FROM member_packages ${whereSql}`, whereParams),
+        query(`SELECT * FROM member_packages ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`, [
+          ...whereParams,
+          paging.limit,
+          paging.offset,
+        ]),
+      ]);
+      applyPaginationHeaders(res, { ...paging, total: Number(countRows[0]?.total || 0) });
+      return res.json(rows.map(mapMemberPackage));
+    }
+
+    const rows = await query(
+      `SELECT * FROM member_packages ${whereSql} ORDER BY created_at DESC`,
+      whereParams
+    );
     res.json(rows.map(mapMemberPackage));
   } catch (err) {
     next(err);
@@ -429,18 +445,13 @@ router.post('/:id/reject', requireAuth, requireRole('admin'), async (req, res, n
   }
 });
 
-router.post('/:id/use-session', requireAuth, async (req, res, next) => {
+router.post('/:id/use-session', requireAuth, requireRole('admin', 'coach'), async (req, res, next) => {
   try {
     await withTransaction(async (conn) => {
       const [rows] = await conn.execute('SELECT * FROM member_packages WHERE id = ? FOR UPDATE', [req.params.id]);
       if (rows.length === 0) {
         const err = new Error('Paket tidak ditemukan.');
         err.status = 404;
-        throw err;
-      }
-      if (req.user.role !== 'admin' && rows[0].user_id !== req.user.uid) {
-        const err = new Error('Anda tidak memiliki akses ke paket ini.');
-        err.status = 403;
         throw err;
       }
       if (rows[0].status !== 'active' || Number(rows[0].remaining_sessions) <= 0) {
